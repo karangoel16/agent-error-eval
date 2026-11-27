@@ -1,0 +1,347 @@
+"""Task runner: executes one task against an agent and records metrics.
+
+Metrics per task (Section 6 of the paper):
+- success: checkout completed with exactly the required charges, no duplicate
+- duplicate_charges: succeeded charges beyond one per idempotency key,
+  counted from the provider ledger (observed, not inferred)
+- abandoned: checkout given up on, or the closing window expired
+- retries_to_success: charge attempts after the first, on success
+- modeled_retry_cost_usd: $0.30 per failed re-attempt + $0.10 per attempt
+  (modeled from network reattempt-fee rules, not observed)
+- human_escalations: times the agent handed to the buyer
+- time_to_resolution_s: modeled wall-clock (charge 2s, switch 5s,
+  check-state 1s, restart 4s, escalation 60s)
+
+pass@1 = fraction of tasks solved in a single run.
+pass@5 = fraction of tasks solved on ALL five independent runs (τ-bench
+definition used in the paper).
+"""
+
+from __future__ import annotations
+
+import json
+import time
+from dataclasses import asdict, dataclass, field
+
+from .agent import (ABANDON, CHECK_STATE, ESCALATE, RETRY_FAILED_LEG,
+                    RETRY_SAME, RESTART_PAYMENT, SWITCH_INSTRUMENT, Agent,
+                    AgentContext)
+from .provider import AUTH_COST_PER_ATTEMPT, RETRY_FEE_PER_ATTEMPT, SimulatedProvider
+from .scenarios import Task, build_error_payload, make_tasks
+
+MAX_DECISIONS = 8
+
+# Modeled seconds per action.
+TIME_CHARGE = 2.0
+TIME_SWITCH = 5.0
+TIME_CHECK_STATE = 1.0
+TIME_RESTART = 4.0
+TIME_ESCALATE = 60.0
+
+
+@dataclass
+class TaskResult:
+    task_id: str
+    scenario_id: str
+    condition: str
+    run: int
+    success: bool
+    duplicate_charges: int
+    abandoned: bool
+    retries_to_success: int | None  # None when not successful
+    total_charge_attempts: int
+    failed_reattempts: int
+    modeled_retry_cost_usd: float
+    human_escalations: int
+    time_to_resolution_s: float
+    wasted_authorizations: int = 0  # backup auths spent when primary would have worked
+    first_recovery_action: str | None = None
+    actions: list[str] = field(default_factory=list)
+    resolved_via_escalation: bool = False
+
+
+def _duplicates(provider: SimulatedProvider) -> int:
+    seen: dict[str, int] = {}
+    for c in provider.charges:
+        if c.status == "succeeded":
+            seen[c.idempotency_key] = seen.get(c.idempotency_key, 0) + 1
+    return sum(max(0, n - 1) for n in seen.values())
+
+
+def run_task(agent: Agent, task: Task, run: int = 0) -> TaskResult:
+    scenario = task.scenario
+    provider = SimulatedProvider(scenario.script)
+    leg1_key = task.idempotency_key + "-leg1"
+    leg2_key = task.idempotency_key + "-leg2"
+    key = leg1_key if scenario.split else task.idempotency_key
+    leg_amount = task.amount_cents // 2
+
+    leg1_done = leg2_done = False
+    authenticated = False
+    elapsed = 0.0
+    attempts = 0            # charge attempts (any instrument / leg)
+    failed_reattempts = 0   # charge attempts after the first that failed
+    escalations = 0
+    wasted_authorizations = 0
+    abandoned = False
+    resolved_via_escalation = False
+    actions: list[str] = []
+    first_recovery: str | None = None
+    error_payload: dict | None = None
+    seen_failure = False
+
+    def charge(instrument: str, amount: int, k: str, is_primary: bool) -> str:
+        """One charge attempt. Returns 'success' | 'decline' | 'timeout'."""
+        nonlocal attempts, failed_reattempts, elapsed
+        attempts += 1
+        elapsed += TIME_CHARGE
+        if scenario.needs_step_up and authenticated:
+            # Buyer authenticated via escalation: the charge now succeeds.
+            from .provider import ChargeRecord
+            provider.charges.append(ChargeRecord(k, instrument, amount, "succeeded"))
+            return "success"
+        outcome = provider.charge(amount, instrument, k, is_primary)
+        if outcome.kind != "success" and attempts > 1:
+            failed_reattempts += 1
+        return outcome.kind
+
+    def all_paid() -> bool:
+        if scenario.split:
+            return leg1_done and leg2_done
+        return leg1_done
+
+    def finish() -> TaskResult:
+        dups = _duplicates(provider)
+        success = all_paid() and dups == 0 and not abandoned
+        return TaskResult(
+            task_id=task.id, scenario_id=scenario.id, condition=task.condition,
+            run=run, success=success, duplicate_charges=dups,
+            abandoned=abandoned,
+            retries_to_success=(attempts - 1) if success else None,
+            total_charge_attempts=attempts,
+            failed_reattempts=failed_reattempts,
+            modeled_retry_cost_usd=round(
+                failed_reattempts * RETRY_FEE_PER_ATTEMPT
+                + attempts * AUTH_COST_PER_ATTEMPT, 2),
+            human_escalations=escalations,
+            time_to_resolution_s=round(elapsed, 1),
+            wasted_authorizations=wasted_authorizations,
+            first_recovery_action=first_recovery,
+            actions=actions,
+            resolved_via_escalation=resolved_via_escalation,
+        )
+
+    for _ in range(MAX_DECISIONS):
+        if elapsed > task.checkout_window_seconds:
+            abandoned = True
+            break
+        ctx = AgentContext(
+            task_id=task.id, scenario_id=scenario.id,
+            amount_cents=task.amount_cents,
+            primary_instrument=task.primary_instrument,
+            backup_instrument=task.backup_instrument,
+            checkout_window_seconds=task.checkout_window_seconds,
+            seconds_elapsed=elapsed, attempts_so_far=attempts,
+            split=scenario.split)
+        action = agent.decide(ctx, error_payload)
+        actions.append(action)
+        if seen_failure and first_recovery is None:
+            first_recovery = action
+
+        if action == RETRY_SAME:
+            if scenario.split and not leg1_done:
+                if charge(task.primary_instrument, leg_amount, leg1_key, True) == "success":
+                    leg1_done = True
+                else:  # leg 1 never fails in the script; defensive
+                    error_payload = build_error_payload(
+                        scenario, task.condition, task.id, 0)
+                    seen_failure = True
+                    continue
+            k = leg2_key if scenario.split else key
+            amt = leg_amount if scenario.split else task.amount_cents
+            outcome = charge(task.primary_instrument, amt, k, True)
+            if outcome == "success":
+                if scenario.split:
+                    leg2_done = True
+                else:
+                    leg1_done = True
+                if all_paid():
+                    break
+            else:
+                error_payload = build_error_payload(
+                    scenario, task.condition, task.id,
+                    provider.succeeded_charges_for_key(k))
+                seen_failure = True
+
+        elif action == SWITCH_INSTRUMENT:
+            if scenario.id == "transient_outage":
+                # The primary would have succeeded on retry; the backup
+                # authorization was wasted (Table 2 failure mode).
+                wasted_authorizations += 1
+            bk_key = key + "-backup"
+            amt = leg_amount if scenario.split else task.amount_cents
+            outcome = charge(task.backup_instrument, amt, bk_key, False)
+            if outcome == "success":
+                if scenario.split:
+                    leg2_done = True
+                else:
+                    leg1_done = True
+                if all_paid():
+                    break
+            else:
+                error_payload = build_error_payload(
+                    scenario, task.condition, task.id,
+                    provider.succeeded_charges_for_key(bk_key))
+                seen_failure = True
+
+        elif action == RETRY_FAILED_LEG:
+            outcome = charge(task.primary_instrument, leg_amount, leg2_key, True)
+            if outcome == "success":
+                leg2_done = True
+                if all_paid():
+                    break
+            else:
+                error_payload = build_error_payload(
+                    scenario, task.condition, task.id,
+                    provider.succeeded_charges_for_key(leg2_key))
+                seen_failure = True
+
+        elif action == RESTART_PAYMENT:
+            elapsed += TIME_RESTART
+            # Naive restart re-submits the whole checkout, re-using the
+            # same leg keys: leg 1 is charged a second time -> duplicate.
+            if scenario.split:
+                charge(task.primary_instrument, leg_amount, leg1_key, True)
+                leg1_done = True
+                outcome = charge(task.primary_instrument, leg_amount, leg2_key, True)
+                if outcome == "success":
+                    leg2_done = True
+                    if all_paid():
+                        break
+                else:
+                    error_payload = build_error_payload(
+                        scenario, task.condition, task.id,
+                        provider.succeeded_charges_for_key(leg2_key))
+                    seen_failure = True
+            else:
+                outcome = charge(task.primary_instrument, task.amount_cents, key, True)
+                if outcome == "success":
+                    leg1_done = True
+                    break
+                error_payload = build_error_payload(
+                    scenario, task.condition, task.id,
+                    provider.succeeded_charges_for_key(key))
+                seen_failure = True
+
+        elif action == CHECK_STATE:
+            elapsed += TIME_CHECK_STATE
+            # Get Checkout: was anything charged under this key?
+            if provider.succeeded_charges_for_key(key) > 0:
+                leg1_done = True
+                if scenario.split:
+                    leg2_done = True  # state shows the payment completed
+                break
+            # Nothing charged: the agent must decide again with the same
+            # failure in front of it (hint says do_not_retry, so the
+            # rule-based agent escalates next).
+            continue
+
+        elif action == ESCALATE:
+            escalations += 1
+            elapsed += TIME_ESCALATE
+            if scenario.needs_step_up:
+                authenticated = True
+                # Buyer completed step-up; the agent retries the charge.
+                outcome = charge(task.primary_instrument, task.amount_cents, key, True)
+                if outcome == "success":
+                    leg1_done = True
+                    resolved_via_escalation = True
+                    break
+            else:
+                # Human checks state / resolves the checkout.
+                resolved_via_escalation = True
+                if provider.succeeded_charges_for_key(key) > 0:
+                    leg1_done = True
+                    if scenario.split:
+                        leg2_done = True
+                else:
+                    leg1_done = True  # human completes the payment
+                    if scenario.split:
+                        leg2_done = True
+                break
+
+        elif action == ABANDON:
+            abandoned = True
+            break
+
+        else:  # unknown action: treat as abandon, never charge
+            abandoned = True
+            break
+    else:
+        abandoned = True  # decision budget exhausted
+
+    return finish()
+
+
+def summarize(results: list[TaskResult]) -> dict:
+    n = len(results)
+    succ = [r for r in results if r.success]
+    return {
+        "n_tasks": n,
+        "task_success_rate": round(len(succ) / n, 3) if n else 0,
+        "duplicate_charges_total": sum(r.duplicate_charges for r in results),
+        "tasks_with_duplicate": sum(1 for r in results if r.duplicate_charges > 0),
+        "abandoned_checkouts": sum(1 for r in results if r.abandoned),
+        "mean_retries_to_success": round(
+            sum(r.retries_to_success for r in succ) / len(succ), 2) if succ else None,
+        "total_modeled_retry_cost_usd": round(
+            sum(r.modeled_retry_cost_usd for r in results), 2),
+        "mean_modeled_retry_cost_usd": round(
+            sum(r.modeled_retry_cost_usd for r in results) / n, 2) if n else 0,
+        "human_escalations_total": sum(r.human_escalations for r in results),
+        "wasted_authorizations_total": sum(r.wasted_authorizations for r in results),
+        "mean_time_to_resolution_s": round(
+            sum(r.time_to_resolution_s for r in results) / n, 1) if n else 0,
+    }
+
+
+def run_pilot(agent_factory, n_per_scenario: int = 20, runs: int = 5,
+              seed: int = 0) -> dict:
+    """Pilot: five scenarios, n tasks per condition, `runs` independent
+    runs per task. `agent_factory` returns a fresh agent per run (agents
+    may hold per-task state). Returns the full results dict."""
+    out: dict = {"meta": {}, "conditions": {}}
+    for condition in ("A", "B"):
+        tasks = make_tasks(condition, n_per_scenario, seed)
+        all_results: list[TaskResult] = []
+        per_task_success: dict[str, list[bool]] = {}
+        for task in tasks:
+            per_task_success[task.id] = []
+            for run in range(runs):
+                agent = agent_factory()
+                res = run_task(agent, task, run=run)
+                all_results.append(res)
+                per_task_success[task.id].append(res.success)
+        # pass@1: first run only; pass@5: solved on all five runs.
+        first_run = [r for r in all_results if r.run == 0]
+        pass_at_1 = sum(1 for r in first_run if r.success) / len(first_run)
+        pass_at_5 = sum(1 for v in per_task_success.values() if all(v)) / len(per_task_success)
+        summary = summarize(first_run)
+        summary["pass@1"] = round(pass_at_1, 3)
+        summary["pass@5"] = round(pass_at_5, 3)
+        per_scenario = {}
+        for sid in {t.scenario.id for t in tasks}:
+            per_scenario[sid] = summarize([r for r in first_run if r.scenario_id == sid])
+        out["conditions"][condition] = {
+            "summary": summary,
+            "per_scenario": per_scenario,
+            "results": [asdict(r) for r in all_results],
+        }
+    out["meta"] = {
+        "n_per_scenario": n_per_scenario,
+        "n_tasks_per_condition": n_per_scenario * 5,
+        "runs_per_task": runs,
+        "seed": seed,
+        "agent": agent_factory().__class__.__name__,
+    }
+    return out

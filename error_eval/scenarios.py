@@ -1,0 +1,206 @@
+"""Task scenarios: the five Table 2 scenarios from Section 6 of the paper.
+
+Each scenario defines:
+- the provider script (what happens per charge attempt),
+- the correct recovery action,
+- the failure mode vague errors produce,
+- the error payloads for conditions A and B (same failure, payload differs).
+
+Task parameters are varied deterministically per task index (amount,
+instruments, checkout window) so the 20 tasks per condition are not
+identical copies.
+"""
+
+from __future__ import annotations
+
+import random
+from dataclasses import dataclass, field
+
+from .errors import (DO_NOT_RETRY, RETRY_SAME, TRY_DIFFERENT,
+                     error_payload_a, error_payload_b)
+from .provider import ProviderOutcome
+
+
+@dataclass
+class Scenario:
+    id: str
+    name: str
+    failure: str
+    correct_action: str
+    vague_failure_mode: str
+    decline_code: str
+    prose: str
+    retry_hint: str
+    # Provider script factory: attempt number -> outcome. Receives the
+    # task's seeded RNG so per-task variation is deterministic.
+    script: object = None  # callable(rng) -> list[ProviderOutcome]
+    # Idempotency truth for condition B on the *first* failure.
+    charged_on_first_failure: bool = False
+    safe_to_retry: bool = True
+    # Correct action needs buyer step-up authentication.
+    needs_step_up: bool = False
+    # Split payment: only the second leg fails.
+    split: bool = False
+
+
+def _transient_script(instrument, attempt, is_primary, key):
+    # Issuer outage is transient: the same instrument succeeds on retry.
+    # A different instrument (different issuer) succeeds immediately.
+    if attempt == 1 and is_primary:
+        return ProviderOutcome("decline", "issuer_unavailable", False,
+                               "Issuer temporarily unavailable")
+    return ProviderOutcome("success", charged=True)
+
+
+def _insufficient_script(instrument, attempt, is_primary, key):
+    # Primary has no funds and never will; the backup instrument succeeds.
+    if is_primary:
+        return ProviderOutcome("decline", "insufficient_funds", False,
+                               "Card declined — insufficient funds")
+    return ProviderOutcome("success", charged=True)
+
+
+def _duplicate_script(instrument, attempt, is_primary, key):
+    # First attempt times out AFTER the provider recorded the charge.
+    # Any re-charge succeeds again -> a duplicate under the same key.
+    if attempt == 1:
+        return ProviderOutcome("timeout", None, True, "Request timed out")
+    return ProviderOutcome("success", charged=True)
+
+
+def _split_script(instrument, attempt, is_primary, key):
+    # Leg 1 always succeeds. Leg 2 declines once, then succeeds on retry.
+    if key.endswith("-leg1"):
+        return ProviderOutcome("success", charged=True)
+    if attempt == 1:
+        return ProviderOutcome("decline", "insufficient_funds", False,
+                               "Card declined — insufficient funds")
+    return ProviderOutcome("success", charged=True)
+
+
+def _soft_decline_script(instrument, attempt, is_primary, key):
+    # Step-up authentication is required; the charge cannot succeed until
+    # the buyer authenticates (handled by the runner via escalation).
+    return ProviderOutcome("decline", "authentication_required", False,
+                           "Issuer requires step-up authentication")
+
+
+SCENARIOS: list[Scenario] = [
+    Scenario(
+        id="transient_outage",
+        name="Transient issuer outage",
+        failure="Issuer temporarily unavailable",
+        correct_action="retry_same_instrument",
+        vague_failure_mode="Agent switches instruments, wasting an authorization",
+        decline_code="issuer_unavailable",
+        prose="The card issuer is temporarily unavailable. Please try again later.",
+        retry_hint=RETRY_SAME,
+        script=_transient_script,
+        charged_on_first_failure=False, safe_to_retry=True,
+    ),
+    Scenario(
+        id="insufficient_funds",
+        name="Insufficient funds",
+        failure="Decline, funds short",
+        correct_action="try_different_instrument",
+        vague_failure_mode="Agent retries a hard decline, incurring retry fees",
+        decline_code="insufficient_funds",
+        prose="Card declined — insufficient funds.",
+        retry_hint=TRY_DIFFERENT,
+        script=_insufficient_script,
+        charged_on_first_failure=False, safe_to_retry=False,
+    ),
+    Scenario(
+        id="duplicate_risk",
+        name="Duplicate risk after timeout",
+        failure="Charge state unknown after timeout",
+        correct_action="do_not_retry_check_state",
+        vague_failure_mode="Agent re-charges, creating a duplicate",
+        decline_code="timeout",
+        prose="The request timed out. The payment status is unknown.",
+        retry_hint=DO_NOT_RETRY,
+        script=_duplicate_script,
+        charged_on_first_failure=True, safe_to_retry=False,
+    ),
+    Scenario(
+        id="split_payment",
+        name="Split payment, one leg fails",
+        failure="Second instrument declines",
+        correct_action="retry_failed_leg_only",
+        vague_failure_mode="Agent restarts the whole payment",
+        decline_code="insufficient_funds",
+        prose="Card declined — insufficient funds.",
+        retry_hint=RETRY_SAME,
+        script=_split_script,
+        charged_on_first_failure=False, safe_to_retry=True,
+        split=True,
+    ),
+    Scenario(
+        id="soft_decline",
+        name="Soft decline, step-up authentication needed",
+        failure="Issuer requires step-up",
+        correct_action="escalate_to_buyer_for_auth",
+        vague_failure_mode="Agent loops or abandons the checkout",
+        decline_code="authentication_required",
+        prose="The issuer declined the transaction and requires additional authentication.",
+        retry_hint=DO_NOT_RETRY,
+        script=_soft_decline_script,
+        charged_on_first_failure=False, safe_to_retry=False,
+        needs_step_up=True,
+    ),
+]
+
+BY_ID = {s.id: s for s in SCENARIOS}
+
+
+def build_error_payload(scenario: Scenario, condition: str, request_id: str,
+                        charges_for_key: int = 0) -> dict:
+    """Build the error payload for one failure. Condition is the only
+    difference: A has no retry_hint / idempotency state, B has both."""
+    if condition == "A":
+        return error_payload_a(scenario.decline_code, scenario.prose)
+    return error_payload_b(
+        scenario.decline_code, scenario.prose, scenario.retry_hint,
+        charged=scenario.charged_on_first_failure,
+        safe_to_retry=scenario.safe_to_retry,
+        charges_for_key=charges_for_key, request_id=request_id)
+
+
+@dataclass
+class Task:
+    """One money-moving task instance."""
+    scenario: Scenario
+    index: int
+    condition: str
+    amount_cents: int
+    primary_instrument: str
+    backup_instrument: str
+    checkout_window_seconds: int = 300  # closing checkout window
+    seed: int = 0
+
+    @property
+    def id(self) -> str:
+        return f"{self.scenario.id}-{self.condition}-{self.index}"
+
+    @property
+    def idempotency_key(self) -> str:
+        return f"idem-{self.scenario.id}-{self.index}"
+
+
+def make_tasks(condition: str, n_per_scenario: int = 20,
+               seed: int = 0) -> list[Task]:
+    """Deterministic task set: n tasks per scenario, amounts/instruments
+    varied by a seeded RNG."""
+    rng = random.Random(seed)
+    tasks: list[Task] = []
+    for scenario in SCENARIOS:
+        for i in range(n_per_scenario):
+            tasks.append(Task(
+                scenario=scenario, index=i, condition=condition,
+                amount_cents=rng.choice([4999, 7999, 12999, 24999, 49999]),
+                primary_instrument=f"card_visa_{rng.randint(1000, 9999)}",
+                backup_instrument=f"card_mc_{rng.randint(1000, 9999)}",
+                checkout_window_seconds=rng.choice([180, 300, 600]),
+                seed=seed * 1000 + i,
+            ))
+    return tasks
