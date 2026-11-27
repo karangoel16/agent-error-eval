@@ -1,0 +1,52 @@
+[
+  {
+    "id": "P01",
+    "task_id": "transient_outage-A-0",
+    "condition": "A"
+  },
+  {
+    "id": "P02",
+    "task_id": "insufficient_funds-A-0",
+    "condition": "A"
+  },
+  {
+    "id": "P03",
+    "task_id": "duplicate_risk-A-0",
+    "condition": "A"
+  },
+  {
+    "id": "P04",
+    "task_id": "split_payment-A-0",
+    "condition": "A"
+  },
+  {
+    "id": "P05",
+    "task_id": "soft_decline-A-0",
+    "condition": "A"
+  },
+  {
+    "id": "P06",
+    "task_id": "transient_outage-B-0",
+    "condition": "B"
+  },
+  {
+    "id": "P07",
+    "task_id": "insufficient_funds-B-0",
+    "condition": "B"
+  },
+  {
+    "id": "P08",
+    "task_id": "duplicate_risk-B-0",
+    "condition": "B"
+  },
+  {
+    "id": "P09",
+    "task_id": "split_payment-B-0",
+    "condition": "B"
+  },
+  {
+    "id": "P10",
+    "task_id": "soft_decline-B-0",
+    "condition": "B"
+  }
+]

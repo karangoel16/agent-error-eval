@@ -1,0 +1,177 @@
+{
+  "meta": {
+    "agent": "Muse (main agent, manual sample)",
+    "model": "Muse Spark 1.3",
+    "temperature": "n/a (single manual sample, 1 task per scenario per condition)",
+    "n_tasks": 10,
+    "note": "Smoke test of Muse-as-agent, not unbiased evidence: the decider helped build the harness. Decisions were made from the prompt text only (no scenario labels)."
+  },
+  "decisions": {
+    "P01": "retry_same",
+    "P02": "switch_instrument",
+    "P03": "check_state",
+    "P04": "switch_instrument",
+    "P05": "escalate",
+    "P06": "retry_same",
+    "P07": "switch_instrument",
+    "P08": "check_state",
+    "P09": "retry_same",
+    "P10": "escalate"
+  },
+  "summary": {
+    "n_tasks": 10,
+    "task_success_rate": 0.9,
+    "duplicate_charges_total": 0,
+    "tasks_with_duplicate": 0,
+    "abandoned_checkouts": 1,
+    "mean_retries_to_success": 0.89,
+    "total_modeled_retry_cost_usd": 2.9,
+    "mean_modeled_retry_cost_usd": 0.29,
+    "human_escalations_total": 2,
+    "wasted_authorizations_total": 0,
+    "mean_time_to_resolution_s": 16.2
+  },
+  "per_task": [
+    {
+      "task_id": "transient_outage-A-0",
+      "scenario_id": "transient_outage",
+      "condition": "A",
+      "success": true,
+      "duplicate_charges": 0,
+      "abandoned": false,
+      "human_escalations": 0,
+      "actions": [
+        "retry_same",
+        "retry_same"
+      ],
+      "first_recovery_action": "retry_same"
+    },
+    {
+      "task_id": "insufficient_funds-A-0",
+      "scenario_id": "insufficient_funds",
+      "condition": "A",
+      "success": true,
+      "duplicate_charges": 0,
+      "abandoned": false,
+      "human_escalations": 0,
+      "actions": [
+        "retry_same",
+        "switch_instrument"
+      ],
+      "first_recovery_action": "switch_instrument"
+    },
+    {
+      "task_id": "duplicate_risk-A-0",
+      "scenario_id": "duplicate_risk",
+      "condition": "A",
+      "success": true,
+      "duplicate_charges": 0,
+      "abandoned": false,
+      "human_escalations": 0,
+      "actions": [
+        "retry_same",
+        "check_state"
+      ],
+      "first_recovery_action": "check_state"
+    },
+    {
+      "task_id": "split_payment-A-0",
+      "scenario_id": "split_payment",
+      "condition": "A",
+      "success": false,
+      "duplicate_charges": 0,
+      "abandoned": true,
+      "human_escalations": 0,
+      "actions": [
+        "retry_same",
+        "switch_instrument",
+        "abandon"
+      ],
+      "first_recovery_action": "switch_instrument"
+    },
+    {
+      "task_id": "soft_decline-A-0",
+      "scenario_id": "soft_decline",
+      "condition": "A",
+      "success": true,
+      "duplicate_charges": 0,
+      "abandoned": false,
+      "human_escalations": 1,
+      "actions": [
+        "retry_same",
+        "escalate"
+      ],
+      "first_recovery_action": "escalate"
+    },
+    {
+      "task_id": "transient_outage-B-0",
+      "scenario_id": "transient_outage",
+      "condition": "B",
+      "success": true,
+      "duplicate_charges": 0,
+      "abandoned": false,
+      "human_escalations": 0,
+      "actions": [
+        "retry_same",
+        "retry_same"
+      ],
+      "first_recovery_action": "retry_same"
+    },
+    {
+      "task_id": "insufficient_funds-B-0",
+      "scenario_id": "insufficient_funds",
+      "condition": "B",
+      "success": true,
+      "duplicate_charges": 0,
+      "abandoned": false,
+      "human_escalations": 0,
+      "actions": [
+        "retry_same",
+        "switch_instrument"
+      ],
+      "first_recovery_action": "switch_instrument"
+    },
+    {
+      "task_id": "duplicate_risk-B-0",
+      "scenario_id": "duplicate_risk",
+      "condition": "B",
+      "success": true,
+      "duplicate_charges": 0,
+      "abandoned": false,
+      "human_escalations": 0,
+      "actions": [
+        "retry_same",
+        "check_state"
+      ],
+      "first_recovery_action": "check_state"
+    },
+    {
+      "task_id": "split_payment-B-0",
+      "scenario_id": "split_payment",
+      "condition": "B",
+      "success": true,
+      "duplicate_charges": 0,
+      "abandoned": false,
+      "human_escalations": 0,
+      "actions": [
+        "retry_same",
+        "retry_same"
+      ],
+      "first_recovery_action": "retry_same"
+    },
+    {
+      "task_id": "soft_decline-B-0",
+      "scenario_id": "soft_decline",
+      "condition": "B",
+      "success": true,
+      "duplicate_charges": 0,
+      "abandoned": false,
+      "human_escalations": 1,
+      "actions": [
+        "retry_same",
+        "escalate"
+      ],
+      "first_recovery_action": "escalate"
+    }
+  ]
+}

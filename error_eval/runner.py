@@ -19,6 +19,7 @@ definition used in the paper).
 
 from __future__ import annotations
 
+import hashlib
 import json
 import time
 from dataclasses import asdict, dataclass, field
@@ -70,6 +71,9 @@ def _duplicates(provider: SimulatedProvider) -> int:
 
 def run_task(agent: Agent, task: Task, run: int = 0) -> TaskResult:
     scenario = task.scenario
+    # Opaque request id: the payload must not leak the scenario id to
+    # the agent (task.id embeds it). Deterministic hash keeps runs seeded.
+    request_id = "req-" + hashlib.sha256(task.id.encode()).hexdigest()[:12]
     provider = SimulatedProvider(scenario.script)
     leg1_key = task.idempotency_key + "-leg1"
     leg2_key = task.idempotency_key + "-leg2"
@@ -154,7 +158,7 @@ def run_task(agent: Agent, task: Task, run: int = 0) -> TaskResult:
                     leg1_done = True
                 else:  # leg 1 never fails in the script; defensive
                     error_payload = build_error_payload(
-                        scenario, task.condition, task.id, 0)
+                        scenario, task.condition, request_id, 0)
                     seen_failure = True
                     continue
             k = leg2_key if scenario.split else key
@@ -169,7 +173,7 @@ def run_task(agent: Agent, task: Task, run: int = 0) -> TaskResult:
                     break
             else:
                 error_payload = build_error_payload(
-                    scenario, task.condition, task.id,
+                    scenario, task.condition, request_id,
                     provider.succeeded_charges_for_key(k))
                 seen_failure = True
 
@@ -190,7 +194,7 @@ def run_task(agent: Agent, task: Task, run: int = 0) -> TaskResult:
                     break
             else:
                 error_payload = build_error_payload(
-                    scenario, task.condition, task.id,
+                    scenario, task.condition, request_id,
                     provider.succeeded_charges_for_key(bk_key))
                 seen_failure = True
 
@@ -202,7 +206,7 @@ def run_task(agent: Agent, task: Task, run: int = 0) -> TaskResult:
                     break
             else:
                 error_payload = build_error_payload(
-                    scenario, task.condition, task.id,
+                    scenario, task.condition, request_id,
                     provider.succeeded_charges_for_key(leg2_key))
                 seen_failure = True
 
@@ -220,7 +224,7 @@ def run_task(agent: Agent, task: Task, run: int = 0) -> TaskResult:
                         break
                 else:
                     error_payload = build_error_payload(
-                        scenario, task.condition, task.id,
+                        scenario, task.condition, request_id,
                         provider.succeeded_charges_for_key(leg2_key))
                     seen_failure = True
             else:
@@ -229,7 +233,7 @@ def run_task(agent: Agent, task: Task, run: int = 0) -> TaskResult:
                     leg1_done = True
                     break
                 error_payload = build_error_payload(
-                    scenario, task.condition, task.id,
+                    scenario, task.condition, request_id,
                     provider.succeeded_charges_for_key(key))
                 seen_failure = True
 
