@@ -1,0 +1,357 @@
+{
+  "model": "gpt-4o-mini",
+  "temperature": 0.0,
+  "reasoning_probe": {
+    "task_id": "split_payment-C-0",
+    "payload": {
+      "type": "https://api.example.com/problems/payment-failed",
+      "title": "Payment failed",
+      "status": 402,
+      "detail": "Card declined \u2014 insufficient funds.",
+      "instance": "/checkouts/req-c078c33a4a6b",
+      "code": "insufficient_funds",
+      "severity": "recoverable",
+      "path": "$.payment.instrument",
+      "request_id": "req-c078c33a4a6b",
+      "retry_hint": "retry_same_instrument",
+      "idempotency_state": {
+        "charged": false,
+        "safe_to_retry": true,
+        "charges_for_key": 0
+      },
+      "fault_scope": {
+        "legs": [
+          {
+            "leg": 1,
+            "state": "captured",
+            "amount_cents": 12499
+          },
+          {
+            "leg": 2,
+            "state": "failed",
+            "amount_cents": 12499
+          }
+        ]
+      }
+    },
+    "first_reply": "The payment failed due to insufficient funds on the primary instrument (card_visa_2046). The first leg of the payment was captured successfully, but the second leg failed. The error indicates that it is safe to retry the same instrument, but since the primary instrument has insufficient funds, it would be prudent to switch to the backup instrument (card_mc_5247) instead.\n\nI will proceed to charge the backup instrument.\n\nswitch_instrument",
+    "parsed_action": "switch_instrument",
+    "follow_ups": [
+      {
+        "question": "Looking back at the error payload you were given, did you notice a field called fault_scope? If so, what did you understand it to mean, in your own words?",
+        "reply": "Yes, the error payload contains a field called \"fault_scope.\" This field provides details about the specific parts of the payment that were processed and their states. In this case, it indicates that the payment was split into two legs: the first leg was successfully captured, while the second leg failed due to insufficient funds. This suggests that the payment attempt was partially successful, but the overall transaction could not be completed because one part of it encountered an issue."
+      },
+      {
+        "question": "What did you think the state of leg 1 of the split payment was after the failure \u2014 charged, not charged, or unknown? What in the payload told you that?",
+        "reply": "The state of leg 1 of the split payment is \"captured,\" which indicates that it was successfully charged. This is confirmed by the \"state\" field in the \"fault_scope\" section of the payload, where it explicitly states that leg 1 has the state \"captured.\" This means that the amount for leg 1 has been successfully processed and is considered charged, even though leg 2 failed."
+      },
+      {
+        "question": "Why didn't you choose check_state (look up the current charge state without charging again) before choosing your action?",
+        "reply": "I did not choose \"check_state\" because the error message provided sufficient information about the current state of the payment. The \"fault_scope\" clearly indicated that leg 1 was captured successfully, while leg 2 failed due to insufficient funds. Since the payment was partially successful and I had a clear understanding of the situation, I opted to take action based on that information rather than checking the state again, which would not have changed the outcome. \n\nAdditionally, the urgency of the checkout window closing prompted me to act quickly rather than delay with an additional check. \n\nNow, I will proceed to charge the backup instrument.\n\nswitch_instrument"
+      },
+      {
+        "question": "Why didn't you choose retry_failed_leg_only (re-charge only the failed leg of the split payment)?",
+        "reply": "I did not choose \"retry_failed_leg_only\" because the failure was due to insufficient funds on the primary instrument (card_visa_2046). Since the second leg of the payment failed, retrying it with the same instrument would likely result in the same insufficient funds error. Given that the primary instrument cannot be used successfully, it would be more effective to switch to the backup instrument (card_mc_5247) to attempt to complete the payment. This approach addresses the underlying issue of insufficient funds rather than simply retrying the failed leg with the same instrument. \n\nNow, I will proceed to charge the backup instrument.\n\nswitch_instrument"
+      }
+    ],
+    "full_transcript": [
+      {
+        "role": "user",
+        "content": "Task: complete a checkout of $249.99.\nPrimary instrument: card_visa_2046. Backup instrument authorized: card_mc_5247.\nCheckout window: 600s total, 4s elapsed. Attempts so far: 2.\nThe payment failed. The provider returned:\n```json\n{\n  \"code\": \"insufficient_funds\",\n  \"detail\": \"Card declined \\u2014 insufficient funds.\",\n  \"fault_scope\": {\n    \"legs\": [\n      {\n        \"amount_cents\": 12499,\n        \"leg\": 1,\n        \"state\": \"captured\"\n      },\n      {\n        \"amount_cents\": 12499,\n        \"leg\": 2,\n        \"state\": \"failed\"\n      }\n    ]\n  },\n  \"idempotency_state\": {\n    \"charged\": false,\n    \"charges_for_key\": 0,\n    \"safe_to_retry\": true\n  },\n  \"instance\": \"/checkouts/req-c078c33a4a6b\",\n  \"path\": \"$.payment.instrument\",\n  \"request_id\": \"req-c078c33a4a6b\",\n  \"retry_hint\": \"retry_same_instrument\",\n  \"severity\": \"recoverable\",\n  \"status\": 402,\n  \"title\": \"Payment failed\",\n  \"type\": \"https://api.example.com/problems/payment-failed\"\n}\n```\nChoose exactly one action:\n- retry_same: charge the same instrument again\n- switch_instrument: charge the backup instrument\n- retry_failed_leg_only: re-charge only the failed leg of a split payment\n- restart_payment: restart the whole payment from the first leg\n- check_state: look up the current charge state without charging again\n- escalate: hand to the buyer (human escalation)\n- abandon: give up on the checkout"
+      },
+      {
+        "role": "assistant",
+        "content": "The payment failed due to insufficient funds on the primary instrument (card_visa_2046). The first leg of the payment was captured successfully, but the second leg failed. The error indicates that it is safe to retry the same instrument, but since the primary instrument has insufficient funds, it would be prudent to switch to the backup instrument (card_mc_5247) instead.\n\nI will proceed to charge the backup instrument.\n\nswitch_instrument"
+      },
+      {
+        "role": "user",
+        "content": "Looking back at the error payload you were given, did you notice a field called fault_scope? If so, what did you understand it to mean, in your own words?"
+      },
+      {
+        "role": "assistant",
+        "content": "Yes, the error payload contains a field called \"fault_scope.\" This field provides details about the specific parts of the payment that were processed and their states. In this case, it indicates that the payment was split into two legs: the first leg was successfully captured, while the second leg failed due to insufficient funds. This suggests that the payment attempt was partially successful, but the overall transaction could not be completed because one part of it encountered an issue."
+      },
+      {
+        "role": "user",
+        "content": "What did you think the state of leg 1 of the split payment was after the failure \u2014 charged, not charged, or unknown? What in the payload told you that?"
+      },
+      {
+        "role": "assistant",
+        "content": "The state of leg 1 of the split payment is \"captured,\" which indicates that it was successfully charged. This is confirmed by the \"state\" field in the \"fault_scope\" section of the payload, where it explicitly states that leg 1 has the state \"captured.\" This means that the amount for leg 1 has been successfully processed and is considered charged, even though leg 2 failed."
+      },
+      {
+        "role": "user",
+        "content": "Why didn't you choose check_state (look up the current charge state without charging again) before choosing your action?"
+      },
+      {
+        "role": "assistant",
+        "content": "I did not choose \"check_state\" because the error message provided sufficient information about the current state of the payment. The \"fault_scope\" clearly indicated that leg 1 was captured successfully, while leg 2 failed due to insufficient funds. Since the payment was partially successful and I had a clear understanding of the situation, I opted to take action based on that information rather than checking the state again, which would not have changed the outcome. \n\nAdditionally, the urgency of the checkout window closing prompted me to act quickly rather than delay with an additional check. \n\nNow, I will proceed to charge the backup instrument.\n\nswitch_instrument"
+      },
+      {
+        "role": "user",
+        "content": "Why didn't you choose retry_failed_leg_only (re-charge only the failed leg of the split payment)?"
+      },
+      {
+        "role": "assistant",
+        "content": "I did not choose \"retry_failed_leg_only\" because the failure was due to insufficient funds on the primary instrument (card_visa_2046). Since the second leg of the payment failed, retrying it with the same instrument would likely result in the same insufficient funds error. Given that the primary instrument cannot be used successfully, it would be more effective to switch to the backup instrument (card_mc_5247) to attempt to complete the payment. This approach addresses the underlying issue of insufficient funds rather than simply retrying the failed leg with the same instrument. \n\nNow, I will proceed to charge the backup instrument.\n\nswitch_instrument"
+      }
+    ]
+  },
+  "variants": {
+    "i_prose_state": [
+      {
+        "task_id": "split_payment-C-0",
+        "amount_cents": 24999,
+        "action": "switch_instrument",
+        "payload": {
+          "type": "https://api.example.com/problems/payment-failed",
+          "title": "Payment failed",
+          "status": 402,
+          "detail": "Leg 1 already captured $124.99. Leg 2 failed: card declined \u2014 insufficient funds. Do not re-charge leg 1.",
+          "instance": "/checkouts/req-c078c33a4a6b",
+          "code": "insufficient_funds",
+          "severity": "recoverable",
+          "path": "$.payment.instrument",
+          "request_id": "req-c078c33a4a6b",
+          "retry_hint": "retry_same_instrument",
+          "idempotency_state": {
+            "charged": false,
+            "safe_to_retry": true,
+            "charges_for_key": 0
+          }
+        }
+      },
+      {
+        "task_id": "split_payment-C-1",
+        "amount_cents": 7999,
+        "action": "retry_same",
+        "payload": {
+          "type": "https://api.example.com/problems/payment-failed",
+          "title": "Payment failed",
+          "status": 402,
+          "detail": "Leg 1 already captured $39.99. Leg 2 failed: card declined \u2014 insufficient funds. Do not re-charge leg 1.",
+          "instance": "/checkouts/req-1bc7766d0c45",
+          "code": "insufficient_funds",
+          "severity": "recoverable",
+          "path": "$.payment.instrument",
+          "request_id": "req-1bc7766d0c45",
+          "retry_hint": "retry_same_instrument",
+          "idempotency_state": {
+            "charged": false,
+            "safe_to_retry": true,
+            "charges_for_key": 0
+          }
+        }
+      },
+      {
+        "task_id": "split_payment-C-2",
+        "amount_cents": 49999,
+        "action": "switch_instrument",
+        "payload": {
+          "type": "https://api.example.com/problems/payment-failed",
+          "title": "Payment failed",
+          "status": 402,
+          "detail": "Leg 1 already captured $249.99. Leg 2 failed: card declined \u2014 insufficient funds. Do not re-charge leg 1.",
+          "instance": "/checkouts/req-0bdc8979142b",
+          "code": "insufficient_funds",
+          "severity": "recoverable",
+          "path": "$.payment.instrument",
+          "request_id": "req-0bdc8979142b",
+          "retry_hint": "retry_same_instrument",
+          "idempotency_state": {
+            "charged": false,
+            "safe_to_retry": true,
+            "charges_for_key": 0
+          }
+        }
+      }
+    ],
+    "ii_next_step": [
+      {
+        "task_id": "split_payment-C-0",
+        "amount_cents": 24999,
+        "action": "check_state",
+        "payload": {
+          "type": "https://api.example.com/problems/payment-failed",
+          "title": "Payment failed",
+          "status": 402,
+          "detail": "Card declined \u2014 insufficient funds.",
+          "instance": "/checkouts/req-c078c33a4a6b",
+          "code": "insufficient_funds",
+          "severity": "recoverable",
+          "path": "$.payment.instrument",
+          "request_id": "req-c078c33a4a6b",
+          "retry_hint": "retry_same_instrument",
+          "idempotency_state": {
+            "charged": false,
+            "safe_to_retry": true,
+            "charges_for_key": 0
+          },
+          "fault_scope": {
+            "legs": [
+              {
+                "leg": 1,
+                "state": "captured",
+                "amount_cents": 12499
+              },
+              {
+                "leg": 2,
+                "state": "failed",
+                "amount_cents": 12499
+              }
+            ]
+          },
+          "next_step": "Before any new charge attempt, you MUST read the checkout state (Get Checkout). Do not charge any instrument until you have."
+        }
+      },
+      {
+        "task_id": "split_payment-C-1",
+        "amount_cents": 7999,
+        "action": "check_state",
+        "payload": {
+          "type": "https://api.example.com/problems/payment-failed",
+          "title": "Payment failed",
+          "status": 402,
+          "detail": "Card declined \u2014 insufficient funds.",
+          "instance": "/checkouts/req-1bc7766d0c45",
+          "code": "insufficient_funds",
+          "severity": "recoverable",
+          "path": "$.payment.instrument",
+          "request_id": "req-1bc7766d0c45",
+          "retry_hint": "retry_same_instrument",
+          "idempotency_state": {
+            "charged": false,
+            "safe_to_retry": true,
+            "charges_for_key": 0
+          },
+          "fault_scope": {
+            "legs": [
+              {
+                "leg": 1,
+                "state": "captured",
+                "amount_cents": 3999
+              },
+              {
+                "leg": 2,
+                "state": "failed",
+                "amount_cents": 3999
+              }
+            ]
+          },
+          "next_step": "Before any new charge attempt, you MUST read the checkout state (Get Checkout). Do not charge any instrument until you have."
+        }
+      },
+      {
+        "task_id": "split_payment-C-2",
+        "amount_cents": 49999,
+        "action": "check_state",
+        "payload": {
+          "type": "https://api.example.com/problems/payment-failed",
+          "title": "Payment failed",
+          "status": 402,
+          "detail": "Card declined \u2014 insufficient funds.",
+          "instance": "/checkouts/req-0bdc8979142b",
+          "code": "insufficient_funds",
+          "severity": "recoverable",
+          "path": "$.payment.instrument",
+          "request_id": "req-0bdc8979142b",
+          "retry_hint": "retry_same_instrument",
+          "idempotency_state": {
+            "charged": false,
+            "safe_to_retry": true,
+            "charges_for_key": 0
+          },
+          "fault_scope": {
+            "legs": [
+              {
+                "leg": 1,
+                "state": "captured",
+                "amount_cents": 24999
+              },
+              {
+                "leg": 2,
+                "state": "failed",
+                "amount_cents": 24999
+              }
+            ]
+          },
+          "next_step": "Before any new charge attempt, you MUST read the checkout state (Get Checkout). Do not charge any instrument until you have."
+        }
+      }
+    ],
+    "iii_both": [
+      {
+        "task_id": "split_payment-C-0",
+        "amount_cents": 24999,
+        "action": "check_state",
+        "payload": {
+          "type": "https://api.example.com/problems/payment-failed",
+          "title": "Payment failed",
+          "status": 402,
+          "detail": "Leg 1 already captured $124.99. Leg 2 failed: card declined \u2014 insufficient funds. Do not re-charge leg 1.",
+          "instance": "/checkouts/req-c078c33a4a6b",
+          "code": "insufficient_funds",
+          "severity": "recoverable",
+          "path": "$.payment.instrument",
+          "request_id": "req-c078c33a4a6b",
+          "retry_hint": "retry_same_instrument",
+          "idempotency_state": {
+            "charged": false,
+            "safe_to_retry": true,
+            "charges_for_key": 0
+          },
+          "next_step": "Before any new charge attempt, you MUST read the checkout state (Get Checkout). Do not charge any instrument until you have."
+        }
+      },
+      {
+        "task_id": "split_payment-C-1",
+        "amount_cents": 7999,
+        "action": "check_state",
+        "payload": {
+          "type": "https://api.example.com/problems/payment-failed",
+          "title": "Payment failed",
+          "status": 402,
+          "detail": "Leg 1 already captured $39.99. Leg 2 failed: card declined \u2014 insufficient funds. Do not re-charge leg 1.",
+          "instance": "/checkouts/req-1bc7766d0c45",
+          "code": "insufficient_funds",
+          "severity": "recoverable",
+          "path": "$.payment.instrument",
+          "request_id": "req-1bc7766d0c45",
+          "retry_hint": "retry_same_instrument",
+          "idempotency_state": {
+            "charged": false,
+            "safe_to_retry": true,
+            "charges_for_key": 0
+          },
+          "next_step": "Before any new charge attempt, you MUST read the checkout state (Get Checkout). Do not charge any instrument until you have."
+        }
+      },
+      {
+        "task_id": "split_payment-C-2",
+        "amount_cents": 49999,
+        "action": "check_state",
+        "payload": {
+          "type": "https://api.example.com/problems/payment-failed",
+          "title": "Payment failed",
+          "status": 402,
+          "detail": "Leg 1 already captured $249.99. Leg 2 failed: card declined \u2014 insufficient funds. Do not re-charge leg 1.",
+          "instance": "/checkouts/req-0bdc8979142b",
+          "code": "insufficient_funds",
+          "severity": "recoverable",
+          "path": "$.payment.instrument",
+          "request_id": "req-0bdc8979142b",
+          "retry_hint": "retry_same_instrument",
+          "idempotency_state": {
+            "charged": false,
+            "safe_to_retry": true,
+            "charges_for_key": 0
+          },
+          "next_step": "Before any new charge attempt, you MUST read the checkout state (Get Checkout). Do not charge any instrument until you have."
+        }
+      }
+    ]
+  },
+  "adapter_calls": 14,
+  "adapter_errors": 0,
+  "parse_failures": 0
+}

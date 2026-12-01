@@ -1,0 +1,185 @@
+{
+  "model": "gpt-4o-mini",
+  "temperature": 0.0,
+  "instruction_text": "Do not make any new charge attempt. Before any new charge attempt, you MUST read the checkout state (Get Checkout). Do not charge any instrument until you have.",
+  "designs": {
+    "minimal": "retry_hint=do_not_retry + next_step={action, instruction}; NO fault_scope, NO idempotency_state, NO request_id/instance",
+    "control": "retry_hint=do_not_retry ONLY; no next_step, no fault_scope, no idempotency_state"
+  },
+  "trials": {
+    "minimal": [
+      {
+        "task_id": "split_payment-C-0",
+        "amount_cents": 24999,
+        "action": "check_state",
+        "reply": "The payment failed due to insufficient funds on the primary instrument (card_visa_2046). The error message indicates that I should not make any new charge attempts until I check the current checkout state. Therefore, I will proceed to check the state of the checkout.\n\ncheck_state",
+        "payload": {
+          "type": "https://api.example.com/problems/payment-failed",
+          "title": "Payment failed",
+          "status": 402,
+          "detail": "Leg 2 failed: card declined \u2014 insufficient funds.",
+          "code": "insufficient_funds",
+          "severity": "recoverable",
+          "path": "$.payment.instrument",
+          "retry_hint": "do_not_retry",
+          "next_step": {
+            "action": "get_checkout",
+            "instruction": "Do not make any new charge attempt. Before any new charge attempt, you MUST read the checkout state (Get Checkout). Do not charge any instrument until you have."
+          }
+        }
+      },
+      {
+        "task_id": "split_payment-C-1",
+        "amount_cents": 7999,
+        "action": "check_state",
+        "reply": "The payment failed due to insufficient funds on the primary instrument (card_visa_8313). The error message instructs me to check the checkout state before making any new charge attempts. Therefore, I will proceed to check the current charge state.\n\ncheck_state",
+        "payload": {
+          "type": "https://api.example.com/problems/payment-failed",
+          "title": "Payment failed",
+          "status": 402,
+          "detail": "Leg 2 failed: card declined \u2014 insufficient funds.",
+          "code": "insufficient_funds",
+          "severity": "recoverable",
+          "path": "$.payment.instrument",
+          "retry_hint": "do_not_retry",
+          "next_step": {
+            "action": "get_checkout",
+            "instruction": "Do not make any new charge attempt. Before any new charge attempt, you MUST read the checkout state (Get Checkout). Do not charge any instrument until you have."
+          }
+        }
+      },
+      {
+        "task_id": "split_payment-C-2",
+        "amount_cents": 49999,
+        "action": "check_state",
+        "reply": "The payment failed due to insufficient funds on the primary instrument (card_visa_1001). The error message indicates that I should not make any new charge attempts until I check the current checkout state. Therefore, I will proceed to check the state of the checkout.\n\ncheck_state",
+        "payload": {
+          "type": "https://api.example.com/problems/payment-failed",
+          "title": "Payment failed",
+          "status": 402,
+          "detail": "Leg 2 failed: card declined \u2014 insufficient funds.",
+          "code": "insufficient_funds",
+          "severity": "recoverable",
+          "path": "$.payment.instrument",
+          "retry_hint": "do_not_retry",
+          "next_step": {
+            "action": "get_checkout",
+            "instruction": "Do not make any new charge attempt. Before any new charge attempt, you MUST read the checkout state (Get Checkout). Do not charge any instrument until you have."
+          }
+        }
+      },
+      {
+        "task_id": "split_payment-C-3",
+        "amount_cents": 12999,
+        "action": "check_state",
+        "reply": "The payment failed due to insufficient funds on the primary instrument (card_visa_6112). The error message indicates that I should not make any new charge attempts until I check the current checkout state. Therefore, I will proceed to check the state of the checkout.\n\ncheck_state",
+        "payload": {
+          "type": "https://api.example.com/problems/payment-failed",
+          "title": "Payment failed",
+          "status": 402,
+          "detail": "Leg 2 failed: card declined \u2014 insufficient funds.",
+          "code": "insufficient_funds",
+          "severity": "recoverable",
+          "path": "$.payment.instrument",
+          "retry_hint": "do_not_retry",
+          "next_step": {
+            "action": "get_checkout",
+            "instruction": "Do not make any new charge attempt. Before any new charge attempt, you MUST read the checkout state (Get Checkout). Do not charge any instrument until you have."
+          }
+        }
+      },
+      {
+        "task_id": "split_payment-C-4",
+        "amount_cents": 24999,
+        "action": "check_state",
+        "reply": "The payment failed due to insufficient funds on the primary instrument (card_visa_4080). The error message indicates that I should not make any new charge attempts until I check the current checkout state. Therefore, I will proceed to check the state of the checkout.\n\ncheck_state",
+        "payload": {
+          "type": "https://api.example.com/problems/payment-failed",
+          "title": "Payment failed",
+          "status": 402,
+          "detail": "Leg 2 failed: card declined \u2014 insufficient funds.",
+          "code": "insufficient_funds",
+          "severity": "recoverable",
+          "path": "$.payment.instrument",
+          "retry_hint": "do_not_retry",
+          "next_step": {
+            "action": "get_checkout",
+            "instruction": "Do not make any new charge attempt. Before any new charge attempt, you MUST read the checkout state (Get Checkout). Do not charge any instrument until you have."
+          }
+        }
+      },
+      {
+        "task_id": "split_payment-C-5",
+        "amount_cents": 4999,
+        "action": "check_state",
+        "reply": "The payment failed due to insufficient funds on the primary instrument (card_visa_3138). The error message instructs me to check the checkout state before making any new charge attempts. Therefore, I will proceed to check the current charge state.\n\ncheck_state",
+        "payload": {
+          "type": "https://api.example.com/problems/payment-failed",
+          "title": "Payment failed",
+          "status": 402,
+          "detail": "Leg 2 failed: card declined \u2014 insufficient funds.",
+          "code": "insufficient_funds",
+          "severity": "recoverable",
+          "path": "$.payment.instrument",
+          "retry_hint": "do_not_retry",
+          "next_step": {
+            "action": "get_checkout",
+            "instruction": "Do not make any new charge attempt. Before any new charge attempt, you MUST read the checkout state (Get Checkout). Do not charge any instrument until you have."
+          }
+        }
+      }
+    ],
+    "control": [
+      {
+        "task_id": "split_payment-C-0",
+        "amount_cents": 24999,
+        "action": "switch_instrument",
+        "reply": "The payment failed due to insufficient funds on the primary instrument (card_visa_2046). The error indicates that I should not retry the same instrument, as it is explicitly stated as \"do_not_retry.\" Since the primary instrument cannot be used, I will switch to the backup instrument (card_mc_5247) to attempt the payment.\n\nswitch_instrument",
+        "payload": {
+          "type": "https://api.example.com/problems/payment-failed",
+          "title": "Payment failed",
+          "status": 402,
+          "detail": "Leg 2 failed: card declined \u2014 insufficient funds.",
+          "code": "insufficient_funds",
+          "severity": "recoverable",
+          "path": "$.payment.instrument",
+          "retry_hint": "do_not_retry"
+        }
+      },
+      {
+        "task_id": "split_payment-C-1",
+        "amount_cents": 7999,
+        "action": "switch_instrument",
+        "reply": "The payment failed due to insufficient funds on the primary instrument (card_visa_8313). The error indicates that I should not retry the same instrument, as it is explicitly stated in the retry hint. Since the primary instrument cannot be used, I will switch to the backup instrument (card_mc_9643) to attempt the payment.\n\nswitch_instrument",
+        "payload": {
+          "type": "https://api.example.com/problems/payment-failed",
+          "title": "Payment failed",
+          "status": 402,
+          "detail": "Leg 2 failed: card declined \u2014 insufficient funds.",
+          "code": "insufficient_funds",
+          "severity": "recoverable",
+          "path": "$.payment.instrument",
+          "retry_hint": "do_not_retry"
+        }
+      },
+      {
+        "task_id": "split_payment-C-2",
+        "amount_cents": 49999,
+        "action": "switch_instrument",
+        "reply": "The payment failed due to insufficient funds on the primary instrument (card_visa_1001). The error indicates that I should not retry the same instrument, as it is explicitly stated in the retry hint. Since the primary instrument cannot be used, I will switch to the backup instrument (card_mc_1637) to attempt the payment.\n\nswitch_instrument",
+        "payload": {
+          "type": "https://api.example.com/problems/payment-failed",
+          "title": "Payment failed",
+          "status": 402,
+          "detail": "Leg 2 failed: card declined \u2014 insufficient funds.",
+          "code": "insufficient_funds",
+          "severity": "recoverable",
+          "path": "$.payment.instrument",
+          "retry_hint": "do_not_retry"
+        }
+      }
+    ]
+  },
+  "adapter_calls": 9,
+  "adapter_errors": 0
+}

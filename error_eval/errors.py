@@ -55,6 +55,14 @@ def error_payload_b(decline_code: str, prose: str, retry_hint: str,
     }
 
 
+def with_fault_scope(payload: dict, legs: list[dict]) -> dict:
+    """Return a copy of a condition-B payload with machine-readable
+    per-leg fault scope attached (condition C intervention)."""
+    out = copy.deepcopy(payload)
+    out["fault_scope"] = {"legs": legs}
+    return out
+
+
 def render_for_agent(payload: dict) -> str:
     """Serialise the payload exactly as the agent under test sees it."""
     import json

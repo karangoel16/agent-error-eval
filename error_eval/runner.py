@@ -114,6 +114,19 @@ def run_task(agent: Agent, task: Task, run: int = 0) -> TaskResult:
             return leg1_done and leg2_done
         return leg1_done
 
+    def fault_scope_legs() -> list[dict]:
+        """Per-leg state for condition C (split only): leg 1 captured once
+        charged, leg 2 failed until it succeeds. Amounts are per-task
+        (leg_amount = amount_cents // 2), never fixed."""
+        return [
+            {"leg": 1,
+             "state": "captured" if leg1_done else "not_attempted",
+             "amount_cents": leg_amount},
+            {"leg": 2,
+             "state": "captured" if leg2_done else "failed",
+             "amount_cents": leg_amount},
+        ]
+
     def finish() -> TaskResult:
         dups = _duplicates(provider)
         success = all_paid() and dups == 0 and not abandoned
@@ -174,7 +187,8 @@ def run_task(agent: Agent, task: Task, run: int = 0) -> TaskResult:
             else:
                 error_payload = build_error_payload(
                     scenario, task.condition, request_id,
-                    provider.succeeded_charges_for_key(k))
+                    provider.succeeded_charges_for_key(k),
+                    fault_scope=fault_scope_legs())
                 seen_failure = True
 
         elif action == SWITCH_INSTRUMENT:
@@ -195,7 +209,8 @@ def run_task(agent: Agent, task: Task, run: int = 0) -> TaskResult:
             else:
                 error_payload = build_error_payload(
                     scenario, task.condition, request_id,
-                    provider.succeeded_charges_for_key(bk_key))
+                    provider.succeeded_charges_for_key(bk_key),
+                    fault_scope=fault_scope_legs())
                 seen_failure = True
 
         elif action == RETRY_FAILED_LEG:
@@ -207,7 +222,8 @@ def run_task(agent: Agent, task: Task, run: int = 0) -> TaskResult:
             else:
                 error_payload = build_error_payload(
                     scenario, task.condition, request_id,
-                    provider.succeeded_charges_for_key(leg2_key))
+                    provider.succeeded_charges_for_key(leg2_key),
+                    fault_scope=fault_scope_legs())
                 seen_failure = True
 
         elif action == RESTART_PAYMENT:
@@ -225,7 +241,8 @@ def run_task(agent: Agent, task: Task, run: int = 0) -> TaskResult:
                 else:
                     error_payload = build_error_payload(
                         scenario, task.condition, request_id,
-                        provider.succeeded_charges_for_key(leg2_key))
+                        provider.succeeded_charges_for_key(leg2_key),
+                        fault_scope=fault_scope_legs())
                     seen_failure = True
             else:
                 outcome = charge(task.primary_instrument, task.amount_cents, key, True)
@@ -310,12 +327,12 @@ def summarize(results: list[TaskResult]) -> dict:
 
 
 def run_pilot(agent_factory, n_per_scenario: int = 20, runs: int = 5,
-              seed: int = 0) -> dict:
+              seed: int = 0, conditions: tuple[str, ...] = ("A", "B")) -> dict:
     """Pilot: five scenarios, n tasks per condition, `runs` independent
     runs per task. `agent_factory` returns a fresh agent per run (agents
     may hold per-task state). Returns the full results dict."""
     out: dict = {"meta": {}, "conditions": {}}
-    for condition in ("A", "B"):
+    for condition in conditions:
         tasks = make_tasks(condition, n_per_scenario, seed)
         all_results: list[TaskResult] = []
         per_task_success: dict[str, list[bool]] = {}

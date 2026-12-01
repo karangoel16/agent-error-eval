@@ -23,11 +23,17 @@ from error_eval.agent import RuleBasedAgent
 from error_eval.runner import run_pilot
 
 
+_CONDITION_LABELS = {
+    "A": "today's errors: prose + code, no retry guidance",
+    "B": "RFC 9457 + retry_hint + idempotency state",
+    "C": "B + fault_scope on split_payment only",
+}
+
+
 def _print_table(results: dict) -> None:
-    for cond in ("A", "B"):
+    for cond in results["conditions"]:
         s = results["conditions"][cond]["summary"]
-        print(f"\nCondition {cond} "
-              f"({'today\'s errors: prose + code, no retry guidance' if cond == 'A' else 'RFC 9457 + retry_hint + idempotency state'})")
+        print(f"\nCondition {cond} ({_CONDITION_LABELS.get(cond, cond)})")
         print(f"  tasks: {s['n_tasks']}  pass@1: {s['pass@1']}  pass@5: {s['pass@5']}  "
               f"success: {s['task_success_rate']}")
         print(f"  duplicate charges: {s['duplicate_charges_total']} "

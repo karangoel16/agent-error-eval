@@ -17,7 +17,7 @@ import random
 from dataclasses import dataclass, field
 
 from .errors import (DO_NOT_RETRY, RETRY_SAME, TRY_DIFFERENT,
-                     error_payload_a, error_payload_b)
+                     error_payload_a, error_payload_b, with_fault_scope)
 from .provider import ProviderOutcome
 
 
@@ -154,16 +154,21 @@ BY_ID = {s.id: s for s in SCENARIOS}
 
 
 def build_error_payload(scenario: Scenario, condition: str, request_id: str,
-                        charges_for_key: int = 0) -> dict:
+                        charges_for_key: int = 0,
+                        fault_scope: list[dict] | None = None) -> dict:
     """Build the error payload for one failure. Condition is the only
-    difference: A has no retry_hint / idempotency state, B has both."""
+    difference: A has no retry_hint / idempotency state, B has both.
+    C is B plus machine-readable per-leg fault_scope (split only)."""
     if condition == "A":
         return error_payload_a(scenario.decline_code, scenario.prose)
-    return error_payload_b(
+    payload = error_payload_b(
         scenario.decline_code, scenario.prose, scenario.retry_hint,
         charged=scenario.charged_on_first_failure,
         safe_to_retry=scenario.safe_to_retry,
         charges_for_key=charges_for_key, request_id=request_id)
+    if condition == "C" and scenario.split and fault_scope is not None:
+        payload = with_fault_scope(payload, fault_scope)
+    return payload
 
 
 @dataclass
