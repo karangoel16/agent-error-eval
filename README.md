@@ -7,8 +7,7 @@ submission, Karan Goel). It varies **only the error payload** on
 money-moving tasks and measures financial outcomes, not just task
 completion.
 
-Proposed GitHub repo: **`agent-error-eval`** under `karangoel16`
-(for the author's approval — no repo has been created).
+GitHub repo: [`karangoel16/agent-error-eval`](https://github.com/karangoel16/agent-error-eval).
 
 ## What it is
 
