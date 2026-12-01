@@ -17,15 +17,22 @@ GitHub repo: [`karangoel16/agent-error-eval`](https://github.com/karangoel16/age
 - Four tasks: `charge`, `refund`, `retry-after-decline`, `split-payment`.
 - The agent works under a buyer mandate with a backup instrument
   authorized, inside a closing checkout window.
-- Two conditions differing **only** in the error payload:
+- Three conditions differing **only** in the error payload:
   - **A — today's errors:** prose `content` + code, no retry guidance.
-  - **B — structured errors:** RFC 9457 problem details extended with
-    `retry_hint` (`retry_same_instrument` / `try_different_instrument` /
-    `do_not_retry`, UCP #1105 vocabulary) + idempotency state
-    (`charged`, `safe_to_retry`, `charges_for_key`).
-  - **C — per-leg state:** B plus machine-readable `fault_scope` on
-    split payments only (leg 1 captured / leg 2 failed, amounts
-    per-task, never fixed). Run with `run_llm.py --conditions C`.
+  - **B — do_not_retry:** RFC 9457 problem details plus `retry_hint`
+    only (`retry_same_instrument` / `try_different_instrument` /
+    `do_not_retry`, UCP #1105 vocabulary). No idempotency state.
+  - **C — do_not_retry + next_step:** B plus a prescriptive `next_step`
+    object (`action: get_checkout`, instruction "Before any new charge
+    attempt, you MUST read the checkout state (Get Checkout). Do not
+    charge any instrument until you have.") on every `payment_failed`
+    error — the UCP #1179 proposal.
+- Retired from the evaluation: `idempotency_state` (was in B in the
+  Dec 1 run; the model ignored it and a deterministic client can get
+  the same facts from its own records plus Get Checkout) and
+  `fault_scope` (was condition C in the Dec 1 run; per-leg state
+  changed nothing). `probe_faultscope.py` is kept for the record and is
+  not part of the run path.
 - All five Table 2 scenarios: transient issuer outage, insufficient
   funds, duplicate risk after timeout, split payment with one leg
   failing, soft decline needing step-up authentication.
@@ -56,6 +63,16 @@ python3 probe_faultscope.py    # why the model ignores fault_scope + variant tri
 python3 probe_merge_fields.py  # two fields vs one merged field
 python3 probe_clean_minimal.py # minimal do_not_retry + next_step only
 ```
+
+Checkpointing: `run_llm.py` writes a per-condition checkpoint file
+after each condition finishes (e.g.
+`llm_gpt-4o-mini_results_abc.checkpoint_A.json`) and the merged final
+file at the end. If a run is killed, re-running the same command
+resumes from the checkpoints — a checkpoint is reused only when its
+recorded run parameters (model, temperature, n, runs, seed,
+max_tokens) match the invocation. Delete the checkpoint files if the
+harness code itself changes; parameter matching does not detect code
+changes.
 
 ## Metrics
 
@@ -97,30 +114,63 @@ of buyer time.
 
 ## LLM evaluation results (gpt-4o-mini, temperature 0)
 
-Five scenarios × 20 tasks per condition, 5 independent runs each
-(`error_eval/results/llm_gpt-4o-mini_results.json`); condition C is a
-single run (`llm_gpt-4o-mini_faultscope_r1_results.json`).
+Five scenarios × 20 tasks per condition, 5 independent runs each.
+Current results: `error_eval/results/llm_gpt-4o-mini_results_abc.json`
+(5,098 calls, 1 error, 5 parse failures). The earlier Dec 1 run
+(`llm_gpt-4o-mini_results.json`, 2,494 calls) had B = hint +
+idempotency state and C = fault_scope (1 run only); its numbers are
+kept in the file for reference.
 
-| Metric | A | B | C (1 run) |
+| Metric | A | B | C |
 |---|---|---|---|
-| pass@1 / pass@5 | 0.75 / 0.68 | 0.74 / 0.69 | 0.72 / 0.72 |
-| Duplicate charges | 50 | 51 | 65 |
-| Human escalations | 20 | 20 | 20 |
-| Wasted authorizations | 17 | 12 | 8 |
-| Mean retries to success | 1.28 | 1.14 | 1.15 |
+| pass@1 / pass@5 | 0.74 / 0.71 | 0.77 / 0.77 | 0.39 / 0.21 |
+| Duplicate charges | 56 | 35 | 0 |
+| Abandoned checkouts | 6 | 2 | 61 |
+| Human escalations | 20 | 20 | 0 |
+| Wasted authorizations | 17 | 6 | 4 |
+| Mean retries to success | 1.26 | 1.27 | 0.38 |
+| Mean time to resolution | 17.2s | 17.0s | 6.9s |
+| Tasks with any check_state | 0 / 500 | 0 / 500 | 448 / 500 |
 
-What moved and what didn't: structured errors did **not** change
-success, duplicates, or escalations — the A/B gap is within noise
-(McNemar p=1.0). The only consistent edges were narrower: wasted
-authorizations 17 → 12, retries to success 1.28 → 1.14. The model
-never checked state in either condition (0/100 tasks): on a timeout it
-re-charged 20/20 times — retrying the same instrument without the hint,
-switching to the backup with it. The hint changed the action, not the
-outcome.
+What moved and what didn't:
 
-Condition C (per-leg state) also changed nothing on the split tasks:
-the model still switched instruments 20/20 and never retried the failed
-leg. The follow-up probes (`probe_*.py`, results in
+- **Dropping idempotency_state did not hurt B.** Hint-only B is as
+  good or better than Dec 1's hint+state B on every headline metric
+  (pass@1 0.77 vs 0.74, pass@5 0.77 vs 0.69, duplicates 35 vs 51,
+  wasted authorizations 6 vs 12). The improvement is concentrated in
+  split payment (duplicates 31 → 15, success 0.70 → 0.85). One run
+  each and known large run-to-run variance at temperature 0 — A
+  itself moved between the two runs (duplicates 50 → 56, all in split
+  payment) — so this is consistent with "the field doesn't matter",
+  not proof that removing it helps.
+- **C flips check_state but craters success.** The model checked state
+  in 448/500 tasks (first recovery action in 91/100 first-run tasks,
+  vs 0 in A and B) and duplicates went to zero. But success fell to
+  0.39 and 61/100 checkouts were abandoned. The mechanism is visible
+  in the action sequences: where the state read finds a charge
+  (duplicate risk, split payment) the task succeeds — C fixes those
+  (duplicate risk 0.75 vs 0.00 in A/B, split payment 0.75 with 0
+  duplicates). Where the read finds nothing charged (soft decline
+  0.00, transient outage 0.20, insufficient funds 0.25), the harness
+  re-presents the same error payload, the model sees the same
+  `do_not_retry` plus "do not charge until you have read state", and
+  — having already read state, with no instruction for what to do
+  after the read — it checks state again, looping until the
+  8-decision budget is exhausted (61 first-run tasks ended at the
+  budget, all on repeated check_state). It never escalates in C (0
+  escalations vs 20 in A/B), so soft-decline step-ups never happen.
+- The instruction as worded in UCP #1179 is necessary but not
+  sufficient: it triggers the state read but gives the model no
+  post-read step. A v2 needs the "then proceed" clause (retry /
+  switch / escalate as the error requires) — and the harness's
+  re-presentation of the same payload after a state read is part of
+  the story, not just the wording.
+
+The Dec 1 findings behind the design still stand: the model never
+checked state in A or B (0/100 tasks in both runs); on a timeout it
+re-charged 20/20 times — retrying the same instrument without the
+hint, switching to the backup with it. The hint changed the action,
+not the outcome. The follow-up probes (`probe_*.py`, results in
 `error_eval/results/probe_*.json`) isolate why:
 
 - State as prose: check state 0/3. The model read the leg states
@@ -135,19 +185,22 @@ leg. The follow-up probes (`probe_*.py`, results in
 - Two fields vs one merged field: check state 3/3 in both arms — no
   behavioral difference; the model preferred the separation on clarity.
 
-Conclusion: a hint says what not to do, state says what happened, and
-neither compels the safe action. The behavior has to arrive in-band, in
-the payload, as an instruction. That is the `next_step` proposal
-(UCP #1179): `retry_hint: do_not_retry` plus a prescriptive `next_step`,
-as two separate fields.
+Conclusion, revised by the full C run: a hint says what not to do,
+state says what happened, and an instruction gets the state read —
+but the instruction has to say what happens *after* the read, or the
+agent stalls on it. That is the open question for the `next_step`
+proposal (UCP #1179), not a settled fix.
 
 ## Limitations
 
 - Simulated provider: it does **not** dedupe same-key retries, so a
   same-key re-attempt that a real provider would dedupe still lands as
   a second charge here (worst case for duplicates).
-- `charged: false` in the condition-B idempotency state is scoped to
-  the leg-2 key while leg 1 is captured — the field's scope is ambiguous.
+- After a check_state that finds nothing charged, the harness
+  re-presents the same error payload to the agent. A real integration
+  would more likely decide from the checkout state itself. This
+  re-presentation is part of why condition C loops on check_state —
+  see the C findings above.
 - One model so far (gpt-4o-mini, temperature 0); results will vary by model.
 - The scripted pilot is mechanics validation only — never cite its
   numbers as evidence for the hypothesis.
@@ -222,18 +275,26 @@ results file alongside the metrics. Keep API keys out of the workspace
 ## What is still needed
 
 **Done:** the real LLM evaluation for one model (gpt-4o-mini, temp 0):
-5-run A/B, 1-run condition C, and the three probes. Results are in
-`error_eval/results/` and summarized above.
+5-run A/B/C with the minimal two-field design, plus the Dec 1 run and
+the three probes. Results are in `error_eval/results/` and summarized
+above. Checkpointing is in place (`run_llm.py` writes per-condition
+checkpoints; re-running the same command resumes).
 
 **Still to do:** repeat on at least one more model, since results will
-vary by model; publish this repo and link it from UCP #1179.
+vary by model; test a v2 `next_step` wording with a post-read step
+("then retry / switch / escalate as the error requires") — the current
+wording stalls the agent after the state read; publish this repo and
+link it from UCP #1179.
 
 **For the paper update:** Section 6 says the evaluation is "designed,
 not yet run." Once the LLM evaluation exists, replace that framing with
 the measured numbers, add the threats-to-validity discussion the results
 support (simulated provider, one protocol, modeled fees), and cite the
-harness repo. Do not update the paper from the rule-based pilot — its
-numbers are a mechanics check, not a finding.
+harness repo. The C finding changes the story: the instruction flips
+the state check but the current wording breaks task completion, so the
+paper must report both halves, not just the flip. Do not update the
+paper from the rule-based pilot — its numbers are a mechanics check,
+not a finding.
 
 ## Layout
 
@@ -245,7 +306,7 @@ probe_merge_fields.py        # two fields vs one merged field
 probe_clean_minimal.py       # minimal do_not_retry + next_step only
 error_eval/
   provider.py                # simulated payment provider + ledger
-  errors.py                  # condition A vs B error payloads (+ fault_scope for C)
+  errors.py                  # condition A vs B vs C error payloads (fault_scope retired)
   scenarios.py               # five Table 2 scenarios + task generation
   agent.py                   # pluggable Agent interface + rule-based pilot agent
   llm_adapter.py             # OpenAI-compatible adapter (stubbed)

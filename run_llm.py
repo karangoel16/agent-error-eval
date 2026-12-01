@@ -13,6 +13,19 @@ temperature are recorded in the results meta. The results file's
 pass@5 label carries tau-bench pass^5 semantics (solved on ALL five
 independent runs) — see runner.py.
 
+Checkpointing: after each condition finishes its runs, its results
+are written to a per-condition checkpoint file next to the output
+(e.g. ``<out>.checkpoint_A.json``). If the run is killed, completed
+conditions survive. Re-running the same command resumes: a checkpoint
+is reused only when its recorded run parameters (model, temperature,
+n, runs, seed, max_tokens) match this invocation exactly; otherwise
+it is ignored and the condition re-runs. A resumed run produces the
+same final file as an uninterrupted run. If the harness code itself
+changes (payloads, prompts, runner), delete the checkpoint files
+before re-running — parameter matching does not detect code changes.
+Checkpoint writes are atomic (temp file + rename) so a kill mid-write
+cannot leave a torn checkpoint behind.
+
 The API key is never read from the workspace: OpenAIAdapter applies
 the ``custom.openai`` dynamic-credential surrogate to each request.
 """
@@ -21,6 +34,7 @@ from __future__ import annotations
 
 import argparse
 import json
+import os
 import sys
 from pathlib import Path
 
@@ -31,6 +45,45 @@ from error_eval.openai_adapter import OpenAIAdapter, list_models
 from error_eval.runner import run_pilot
 from run_pilot import _print_table
 
+CHECKPOINT_VERSION = 1
+
+
+def _checkpoint_path(out_path: Path, condition: str) -> Path:
+    """Per-condition checkpoint next to the final output file."""
+    return out_path.with_name(
+        f"{out_path.stem}.checkpoint_{condition}{out_path.suffix}")
+
+
+def _atomic_write(path: Path, text: str) -> None:
+    tmp = path.with_suffix(path.suffix + ".tmp")
+    tmp.write_text(text)
+    os.replace(tmp, path)
+
+
+def _adapter_totals(adapters: list[OpenAIAdapter]) -> tuple[int, int, int]:
+    return (
+        sum(a.calls for a in adapters),
+        sum(a.errors for a in adapters),
+        sum(a.parse_failures for a in adapters),
+    )
+
+
+def _read_checkpoint(path: Path, params: dict) -> dict | None:
+    """Load a checkpoint only if it matches this invocation's params."""
+    try:
+        data = json.loads(path.read_text())
+    except (OSError, ValueError):
+        return None
+    if data.get("checkpoint_version") != CHECKPOINT_VERSION:
+        return None
+    if data.get("params") != params:
+        return None
+    if "data" not in data or "condition" not in data:
+        return None
+    if data["condition"] not in data["data"].get("conditions", {}):
+        return None
+    return data
+
 
 def main() -> int:
     ap = argparse.ArgumentParser(description=__doc__)
@@ -40,8 +93,8 @@ def main() -> int:
     ap.add_argument("--n", type=int, default=20, help="tasks per scenario per condition")
     ap.add_argument("--runs", type=int, default=5, help="independent runs per task")
     ap.add_argument("--seed", type=int, default=0)
-    ap.add_argument("--conditions", default="A,B",
-                    help="comma-separated conditions to run, e.g. A,B or C")
+    ap.add_argument("--conditions", default="A,B,C",
+                    help="comma-separated conditions to run, e.g. A,B,C")
     ap.add_argument("--out", default=None)
     ap.add_argument("--max-tokens", type=int, default=64)
     args = ap.parse_args()
@@ -69,27 +122,78 @@ def main() -> int:
     if any(c not in ("A", "B", "C") for c in conditions):
         ap.error("--conditions must be a subset of A,B,C")
 
-    results = run_pilot(factory, n_per_scenario=args.n,
-                        runs=args.runs, seed=args.seed, conditions=conditions)
+    out_path = HERE / out
+    out_path.parent.mkdir(parents=True, exist_ok=True)
+    params = {
+        "model": args.model,
+        "temperature": args.temperature,
+        "n": args.n,
+        "runs": args.runs,
+        "seed": args.seed,
+        "max_tokens": args.max_tokens,
+    }
+
+    results: dict = {"meta": {}, "conditions": {}}
+    total_calls = total_errors = total_parse_failures = 0
+
+    for condition in conditions:
+        ckpt_path = _checkpoint_path(out_path, condition)
+        ckpt = _read_checkpoint(ckpt_path, params)
+        if ckpt is not None:
+            print(f"Condition {condition}: loaded checkpoint {ckpt_path}")
+            results["conditions"][condition] = ckpt["data"]["conditions"][condition]
+            if not results["meta"]:
+                results["meta"] = ckpt["data"]["meta"]
+            total_calls += ckpt["llm_calls"]
+            total_errors += ckpt["llm_errors"]
+            total_parse_failures += ckpt["llm_parse_failures"]
+            continue
+
+        before = _adapter_totals(adapters)
+        cond_results = run_pilot(factory, n_per_scenario=args.n,
+                                 runs=args.runs, seed=args.seed,
+                                 conditions=(condition,))
+        after = _adapter_totals(adapters)
+        cond_calls = after[0] - before[0]
+        cond_errors = after[1] - before[1]
+        cond_parse = after[2] - before[2]
+        results["conditions"][condition] = cond_results["conditions"][condition]
+        if not results["meta"]:
+            results["meta"] = cond_results["meta"]
+        total_calls += cond_calls
+        total_errors += cond_errors
+        total_parse_failures += cond_parse
+
+        ckpt_doc = {
+            "checkpoint_version": CHECKPOINT_VERSION,
+            "condition": condition,
+            "params": params,
+            "llm_calls": cond_calls,
+            "llm_errors": cond_errors,
+            "llm_parse_failures": cond_parse,
+            "data": cond_results,
+        }
+        _atomic_write(ckpt_path, json.dumps(ckpt_doc, indent=2))
+        print(f"Condition {condition}: checkpoint written to {ckpt_path} "
+              f"({cond_calls} calls)")
+
     results["meta"]["pilot_agent"] = "OpenAIAdapter (real model)"
     results["meta"]["provider"] = "openai"
     results["meta"]["model"] = args.model
     results["meta"]["temperature"] = args.temperature
     if "C" in conditions:
         results["meta"]["condition_c"] = (
-            "B + fault_scope on split_payment only"
+            "B + next_step (get_checkout) on every payment_failed error, "
+            "UCP #1179"
         )
     results["meta"]["pass@5_semantics"] = (
         "tau-bench pass^5: fraction of tasks solved on ALL runs "
         "(the results key is labelled pass@5 by the runner)"
     )
-    results["meta"]["llm_calls_total"] = sum(a.calls for a in adapters)
-    results["meta"]["llm_errors_total"] = sum(a.errors for a in adapters)
-    results["meta"]["llm_parse_failures_total"] = sum(
-        a.parse_failures for a in adapters)
-    out_path = HERE / out
-    out_path.parent.mkdir(parents=True, exist_ok=True)
-    out_path.write_text(json.dumps(results, indent=2))
+    results["meta"]["llm_calls_total"] = total_calls
+    results["meta"]["llm_errors_total"] = total_errors
+    results["meta"]["llm_parse_failures_total"] = total_parse_failures
+    _atomic_write(out_path, json.dumps(results, indent=2))
     print(f"Wrote {out_path}")
     _print_table(results)
     print(f"\nLLM calls: {results['meta']['llm_calls_total']}  "

@@ -25,8 +25,8 @@ from error_eval.runner import run_pilot
 
 _CONDITION_LABELS = {
     "A": "today's errors: prose + code, no retry guidance",
-    "B": "RFC 9457 + retry_hint + idempotency state",
-    "C": "B + fault_scope on split_payment only",
+    "B": "RFC 9457 + retry_hint only",
+    "C": "B + next_step (get_checkout), UCP #1179",
 }
 
 
@@ -56,11 +56,14 @@ def main() -> int:
     ap.add_argument("--n", type=int, default=20, help="tasks per scenario per condition")
     ap.add_argument("--runs", type=int, default=5, help="independent runs per task")
     ap.add_argument("--seed", type=int, default=0)
+    ap.add_argument("--conditions", default="A,B,C",
+                    help="comma-separated conditions to run, e.g. A,B,C")
     ap.add_argument("--out", default="error_eval/results/pilot_results.json")
     args = ap.parse_args()
 
+    conditions = tuple(c.strip() for c in args.conditions.split(",") if c.strip())
     results = run_pilot(lambda: RuleBasedAgent(), n_per_scenario=args.n,
-                        runs=args.runs, seed=args.seed)
+                        runs=args.runs, seed=args.seed, conditions=conditions)
     results["meta"]["pilot_agent"] = "RuleBasedAgent (deterministic; validates harness mechanics only)"
     out = HERE / args.out
     out.parent.mkdir(parents=True, exist_ok=True)

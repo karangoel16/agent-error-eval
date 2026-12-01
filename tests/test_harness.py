@@ -29,10 +29,17 @@ class TestHarness(unittest.TestCase):
         self.assertEqual(res.first_recovery_action, "retry_same")
 
     def test_duplicate_avoided_with_hint(self):
+        """Condition B duplicate-risk: no re-charge -> no duplicate.
+
+        With idempotency_state retired from B, the pilot agent cannot
+        tell whether anything was charged, so on do_not_retry it
+        escalates (a human checks state) instead of checking state
+        itself. The duplicate is still avoided and the checkout still
+        succeeds."""
         res = run_task(RuleBasedAgent(), _first_task("duplicate_risk", "B"))
         self.assertEqual(res.duplicate_charges, 0)
         self.assertTrue(res.success)
-        self.assertEqual(res.first_recovery_action, "check_state")
+        self.assertEqual(res.first_recovery_action, "escalate")
 
     def test_ambiguous_pair_flips(self):
         """Transient outage and insufficient funds demand opposite
