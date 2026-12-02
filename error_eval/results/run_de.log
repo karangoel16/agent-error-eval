@@ -1,0 +1,25 @@
+Condition D: checkpoint written to /home/hatch/workspace/goals/eb-1a-petition-preparation-via-oss-contributions/files/agent-error-eval/error_eval/results/llm_gpt-4o-mini_results_de.checkpoint_D.json (2769 calls)
+Condition E: checkpoint written to /home/hatch/workspace/goals/eb-1a-petition-preparation-via-oss-contributions/files/agent-error-eval/error_eval/results/llm_gpt-4o-mini_results_de.checkpoint_E.json (2713 calls)
+Wrote /home/hatch/workspace/goals/eb-1a-petition-preparation-via-oss-contributions/files/agent-error-eval/error_eval/results/llm_gpt-4o-mini_results_de.json
+
+Condition D (B + next_step v2 (post-read clause), Business-authored)
+  tasks: 100  pass@1: 0.38  pass@5: 0.21  success: 0.38
+  duplicate charges: 0 (in 0 tasks)  abandoned: 62  escalations: 0  wasted auths: 6
+  mean retries to success: 0.42  total modeled retry cost: $16.4  mean time to resolution: 6.9s
+    insufficient_funds   success 0.25  dups 0  abandoned 15  escalations 0
+    split_payment        success 0.80  dups 0  abandoned 4  escalations 0
+    transient_outage     success 0.30  dups 0  abandoned 14  escalations 0
+    duplicate_risk       success 0.55  dups 0  abandoned 9  escalations 0
+    soft_decline         success 0.00  dups 0  abandoned 20  escalations 0
+
+Condition E (B + action-only next_step, platform renders instruction)
+  tasks: 100  pass@1: 0.4  pass@5: 0.26  success: 0.4
+  duplicate charges: 0 (in 0 tasks)  abandoned: 60  escalations: 1  wasted auths: 8
+  mean retries to success: 0.33  total modeled retry cost: $15.5  mean time to resolution: 7.3s
+    insufficient_funds   success 0.25  dups 0  abandoned 15  escalations 1
+    split_payment        success 0.70  dups 0  abandoned 6  escalations 0
+    transient_outage     success 0.40  dups 0  abandoned 12  escalations 0
+    duplicate_risk       success 0.65  dups 0  abandoned 7  escalations 0
+    soft_decline         success 0.00  dups 0  abandoned 20  escalations 0
+
+LLM calls: 5482  errors: 1  parse failures: 2

@@ -14,10 +14,12 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 
 from error_eval.agent import Agent, RuleBasedAgent, RETRY_SAME, SWITCH_INSTRUMENT
+from error_eval.errors import NEXT_STEP, NEXT_STEP_V2
+from error_eval.llm_adapter import build_user_message
 from error_eval.provider import SimulatedProvider
-from error_eval.runner import run_task
+from error_eval.runner import run_pilot, run_task
 from error_eval.scenarios import (BY_ID, _duplicate_script, _transient_script,
-                                  make_tasks)
+                                  build_error_payload, make_tasks)
 
 
 def _first_task(scenario_id, condition):
@@ -149,6 +151,63 @@ class TestHarness(unittest.TestCase):
         self.assertEqual(a.scenario.id, b.scenario.id)
         self.assertEqual(a.amount_cents, b.amount_cents)
         self.assertNotEqual(a.condition, b.condition)
+
+    def test_condition_d_payload_is_v2(self):
+        """D's payload carries the v2 next_step (post-read clause) and
+        only the v2 instruction — not the v1 text."""
+        payload = build_error_payload(BY_ID["transient_outage"], "D", "req-1")
+        self.assertEqual(payload["next_step"], NEXT_STEP_V2)
+        self.assertIn("After reading it", payload["next_step"]["instruction"])
+        self.assertNotEqual(payload["next_step"], NEXT_STEP)
+
+    def test_condition_e_payload_is_action_only(self):
+        """E's payload carries ONLY the action enum on the wire — no
+        instruction key at all. The platform renders the instruction
+        (see the llm_adapter tests below)."""
+        payload = build_error_payload(BY_ID["transient_outage"], "E", "req-1")
+        self.assertEqual(payload["next_step"], {"action": "get_checkout"})
+        self.assertNotIn("instruction", payload["next_step"])
+
+    def test_platform_renders_instruction_for_action_only(self):
+        """The user message the model sees: for E, the platform renders
+        the v2 instruction from the action as platform guidance; for D
+        the Business-authored instruction is already in the payload so
+        no guidance block is added; for B there is no next_step at all.
+        The rendered text for E is the v2 text, verbatim."""
+        from error_eval.agent import AgentContext
+        ctx = AgentContext(
+            task_id="t", scenario_id="transient_outage", amount_cents=4999,
+            primary_instrument="card_visa_1", backup_instrument="card_mc_1",
+            checkout_window_seconds=300, seconds_elapsed=0.0, attempts_so_far=1)
+        msg_e = build_user_message(
+            ctx, build_error_payload(BY_ID["transient_outage"], "E", "req-1"))
+        self.assertIn("Platform guidance", msg_e)
+        self.assertIn(NEXT_STEP_V2["instruction"], msg_e)
+        msg_d = build_user_message(
+            ctx, build_error_payload(BY_ID["transient_outage"], "D", "req-1"))
+        self.assertNotIn("Platform guidance", msg_d)
+        # The D instruction travels inside the JSON block, so the em-dash
+        # is escaped (\\u2014); assert on the em-dash-free part instead.
+        self.assertIn(
+            "After reading it: if a charge already exists, do not charge "
+            "again.", msg_d)
+        msg_b = build_user_message(
+            ctx, build_error_payload(BY_ID["transient_outage"], "B", "req-1"))
+        self.assertNotIn("Platform guidance", msg_b)
+        self.assertNotIn(NEXT_STEP_V2["instruction"], msg_b)
+
+    def test_rule_based_pilot_d_e_match_b(self):
+        """The rule-based pilot reads retry_hint only and ignores
+        next_step, so D and E must behave identically to B for it.
+        Pins that the new conditions change the payload only — the
+        mechanics are untouched."""
+        out = run_pilot(lambda: RuleBasedAgent(), n_per_scenario=2, runs=1,
+                        seed=0, conditions=("B", "D", "E"))
+        b = out["conditions"]["B"]["summary"]
+        d = out["conditions"]["D"]["summary"]
+        e = out["conditions"]["E"]["summary"]
+        self.assertEqual(d, b)
+        self.assertEqual(e, b)
 
 
 if __name__ == "__main__":

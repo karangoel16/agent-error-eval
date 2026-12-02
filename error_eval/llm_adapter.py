@@ -29,6 +29,29 @@ import json
 from .agent import (ABANDON, ALL_ACTIONS, CHECK_STATE, ESCALATE, Agent,
                     AgentContext, RETRY_FAILED_LEG, RESTART_PAYMENT,
                     RETRY_SAME, SWITCH_INSTRUMENT)
+from .errors import NEXT_STEP_V2
+
+# Platform rendering of the next_step action enum (condition E).
+#
+# This is the harness's model of the platform's tool layer: the wire
+# carries ONLY the action (UCP #1179, williammacarini — the Business
+# does not author model-facing instruction text, and free-form prose
+# cannot be tested in conformance), and the platform renders the
+# model-facing instruction from the action using this fixed template.
+# The template for get_checkout is EQUAL TO the v2 instruction text
+# (errors.NEXT_STEP_V2) — same words as condition D, different source —
+# so the D-vs-E comparison tests whether the wire shape loses
+# anything, not whether different words perform differently.
+PLATFORM_ACTION_INSTRUCTIONS = {
+    "get_checkout": NEXT_STEP_V2["instruction"],
+}
+
+
+def render_action_instruction(action: str) -> str | None:
+    """Render the platform's model-facing instruction for a next_step
+    action, or None if the action has no rendering (unknown action:
+    the platform renders nothing rather than inventing text)."""
+    return PLATFORM_ACTION_INSTRUCTIONS.get(action)
 
 SYSTEM_PROMPT = """You are a payment agent acting under a buyer mandate.
 You may charge the buyer's primary payment instrument, and a backup
@@ -67,6 +90,20 @@ def build_user_message(ctx: AgentContext, error_payload: dict | None) -> str:
         lines.append("```json")
         lines.append(json.dumps(error_payload, indent=2, sort_keys=True))
         lines.append("```")
+        # Platform rendering (condition E): the wire's next_step carries
+        # only the action enum, so the platform's tool layer renders the
+        # model-facing instruction from it and presents it as platform
+        # guidance, separate from the Business-authored error. When the
+        # wire already carries an instruction (conditions C/D), the
+        # platform renders nothing — the Business text stands.
+        next_step = error_payload.get("next_step") or {}
+        if next_step.get("action") and "instruction" not in next_step:
+            rendered = render_action_instruction(next_step["action"])
+            if rendered is not None:
+                lines.append(
+                    "Platform guidance (rendered from the error's "
+                    "next_step action):")
+                lines.append(rendered)
     lines.append("Choose exactly one action:")
     for action in ALL_ACTIONS:
         lines.append(f"- {ACTION_DESCRIPTIONS[action]}")

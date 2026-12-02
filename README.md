@@ -27,6 +27,20 @@ GitHub repo: [`karangoel16/agent-error-eval`](https://github.com/karangoel16/age
     attempt, you MUST read the checkout state (Get Checkout). Do not
     charge any instrument until you have.") on every `payment_failed`
     error — the UCP #1179 proposal.
+  - **D — do_not_retry + next_step v2:** B plus the v2 `next_step`
+    (same action, instruction adds a post-read clause: "After reading
+    it: if a charge already exists, do not charge again. If nothing
+    was charged, proceed as this error requires — retry the same
+    instrument, try a different instrument, or escalate for buyer
+    review — and do not read the state again unless a new charge
+    attempt fails."). Business-authored text.
+  - **E — do_not_retry + action-only next_step:** B plus a `next_step`
+    carrying ONLY `{"action": "get_checkout"}` — no instruction text
+    on the wire. The platform's tool layer renders the model-facing
+    instruction from the action using a fixed template equal to the
+    v2 text (`llm_adapter.PLATFORM_ACTION_INSTRUCTIONS`). Same words
+    as D, different source — the UCP #1179 action-only alternative
+    (williammacarini).
 - Retired from the evaluation: `idempotency_state` (was in B in the
   Dec 1 run; the model ignored it and a deterministic client can get
   the same facts from its own records plus Get Checkout) and
@@ -76,9 +90,11 @@ changes.
 
 ## Metrics
 
-Per task: task success, duplicate charges (per idempotency key),
-abandoned checkouts, retries to success, modeled retry cost, human
-escalations, time to resolution. Reliability as in τ-bench: **pass@1**
+Per task: task success, duplicate charges (per payment leg, counted
+from the provider ledger — a second succeeded charge for the same leg
+under any key/instrument is a duplicate; same-key replays return the
+stored outcome and are not duplicates), abandoned checkouts, retries
+to success, modeled retry cost, human escalations, time to resolution. Reliability as in τ-bench: **pass@1**
 (fraction solved in a single run) and **pass@5** (fraction solved on
 all five independent runs).
 
@@ -190,6 +206,68 @@ state says what happened, and an instruction gets the state read —
 but the instruction has to say what happens *after* the read, or the
 agent stalls on it. That is the open question for the `next_step`
 proposal (UCP #1179), not a settled fix.
+
+### D vs E (Dec 2, 2026) — the v2 post-read clause, and the action-only alternative
+
+Same parameters (gpt-4o-mini, temp 0, n 20, runs 5, seed 0, same task
+set). Results: `error_eval/results/llm_gpt-4o-mini_results_de.json`
+(5,482 calls, 1 error, 2 parse failures — both parse failures and the
+error in E). Run on the fixed harness (commit 2e1c0cb: duplicates
+counted per payment leg, same-key replays deduped). **Do not compare
+duplicate counts against the A/B/C table above** — those were computed
+with the old per-key scoring; D vs E is the apples-to-apples
+comparison.
+
+| Metric | D | E |
+|---|---|---|
+| pass@1 / pass@5 | 0.38 / 0.21 | 0.40 / 0.26 |
+| Duplicate charges | 0 | 0 |
+| Abandoned checkouts | 62 | 60 |
+| Human escalations | 0 | 1 |
+| Wasted authorizations | 6 | 8 |
+| Mean retries to success | 0.42 | 0.33 |
+| Mean time to resolution | 6.9s | 7.3s |
+| check_state actions (first run) | 461 | 447 |
+| First recovery = check_state | 89 / 100 | 87 / 100 |
+
+Per scenario (success): D — insufficient funds 0.25, split 0.80,
+transient 0.30, duplicate risk 0.55, soft decline 0.00. E —
+insufficient funds 0.25, split 0.70, transient 0.40, duplicate risk
+0.65, soft decline 0.00.
+
+What moved and what didn't:
+
+- **D did not fix C's collapse.** D (0.38 / 0.21, 62 abandoned, 0
+  escalations) is statistically identical to C (0.39 / 0.21, 61
+  abandoned, 0 escalations). The post-read clause did not break the
+  loop: the model still reads state in ~89% of first recoveries and
+  then re-reads it until the decision budget is exhausted. The design
+  doc anticipated this failure mode — "if D still loops, the deferral
+  to `retry_hint` is the failure point" — and that is what the run
+  shows: "proceed as this error requires" does not tell the model
+  which action to take, and the re-presented error re-triggers the
+  "read before charging" instruction. The next iteration has to name
+  the post-read action per error code instead of deferring to the
+  hint.
+- **E performs the same as D — not better, not worse.** pass@1 0.40
+  vs 0.38, pass@5 0.26 vs 0.21, abandoned 60 vs 62, duplicates 0 in
+  both; per-scenario swings (split 0.70 vs 0.80, transient 0.40 vs
+  0.30, duplicate risk 0.65 vs 0.55) are 2 tasks of 20 each — inside
+  run-to-run variance at temperature 0. Same words, different source,
+  same behavior: the wire shape loses nothing. But it also gains
+  nothing on model performance — the action-only design's wins are
+  architectural (conformance-testable enum, no Business-authored
+  English in a buyer-facing payload, uniform wording across
+  Businesses), not behavioral. So the proposal does not need D: if
+  the action-only design is adopted, the instruction text lives in
+  the platform's rendering, and the wire carries only the enum.
+- **Where the read finds a charge, both still work.** Duplicate risk
+  0.55 / 0.65 and split payment 0.80 / 0.70 with 0 duplicates —
+  the state-read flip is intact. Where it finds nothing charged,
+  both still stall (soft decline 0.00 in both, transient 0.30 /
+  0.40, insufficient funds 0.25 in both). The open question is now
+  narrower: it is only about the post-read step, not about whether
+  the model reads state or whether the wire carries text or an enum.
 
 ## Limitations
 

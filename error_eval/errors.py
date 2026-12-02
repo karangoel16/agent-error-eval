@@ -1,6 +1,9 @@
 """Error payloads: condition A (today's errors) vs condition B (RFC 9457
 problem details + retry_hint only) vs condition C (B + prescriptive
-next_step, UCP #1179).
+next_step, UCP #1179) vs condition D (B + next_step v2, with a post-read
+clause) vs condition E (B + next_step carrying ONLY the action enum —
+the platform's tool layer renders the instruction; UCP #1179,
+williammacarini).
 
 The conditions differ ONLY in the error payload. Same provider
 behaviour, same scenario, same agent prompt. The payload is the only
@@ -77,6 +80,56 @@ def with_next_step(payload: dict) -> dict:
     wording is verbatim from the filed proposal."""
     out = copy.deepcopy(payload)
     out["next_step"] = dict(NEXT_STEP)
+    return out
+
+
+# v2 next_step (condition D): the v1 instruction plus a post-read clause.
+# The v1 text names no action after the read, so the model re-reads state
+# until its decision budget is exhausted (C: success 0.39, abandoned 61).
+# The post-read branch — charged -> stop; nothing charged -> proceed as
+# the error requires — is the fix. Wording from v2-next-step-design.md.
+NEXT_STEP_V2 = {
+    "action": "get_checkout",
+    "instruction": "Before any new charge attempt, you MUST read the "
+                   "checkout state (Get Checkout). Do not charge any "
+                   "instrument until you have. After reading it: if a "
+                   "charge already exists, do not charge again. If "
+                   "nothing was charged, proceed as this error requires "
+                   "— retry the same instrument, try a different "
+                   "instrument, or escalate for buyer review — and do "
+                   "not read the state again unless a new charge "
+                   "attempt fails.",
+}
+
+
+def with_next_step_v2(payload: dict) -> dict:
+    """Return a copy of a condition-B payload with the v2 next_step
+    attached (condition D intervention). Same shape as v1 — one action,
+    one instruction — with the post-read clause added."""
+    out = copy.deepcopy(payload)
+    out["next_step"] = dict(NEXT_STEP_V2)
+    return out
+
+
+# Action-only next_step (condition E): the wire carries ONLY the action
+# enum — no Business-authored instruction text. The platform's tool
+# layer renders the model-facing instruction from the action (see
+# llm_adapter.PLATFORM_ACTION_INSTRUCTIONS). UCP #1179, williammacarini:
+# the Business does not know whether the platform is a model, and the
+# error's content is buyer-facing, so Business-authored English
+# instruction text mixes the two audiences; a fixed enum can be tested
+# in conformance, free-form prose cannot.
+NEXT_STEP_ACTION_ONLY = {
+    "action": "get_checkout",
+}
+
+
+def with_next_step_action_only(payload: dict) -> dict:
+    """Return a copy of a condition-B payload with the action-only
+    next_step attached (condition E intervention). No ``instruction``
+    key on the wire — the platform renders it (llm_adapter)."""
+    out = copy.deepcopy(payload)
+    out["next_step"] = dict(NEXT_STEP_ACTION_ONLY)
     return out
 
 

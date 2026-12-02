@@ -27,6 +27,8 @@ _CONDITION_LABELS = {
     "A": "today's errors: prose + code, no retry guidance",
     "B": "RFC 9457 + retry_hint only",
     "C": "B + next_step (get_checkout), UCP #1179",
+    "D": "B + next_step v2 (post-read clause), Business-authored",
+    "E": "B + action-only next_step, platform renders instruction",
 }
 
 

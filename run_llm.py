@@ -119,8 +119,8 @@ def main() -> int:
     conditions = tuple(c.strip() for c in args.conditions.split(",") if c.strip())
     if not conditions:
         ap.error("--conditions must name at least one condition")
-    if any(c not in ("A", "B", "C") for c in conditions):
-        ap.error("--conditions must be a subset of A,B,C")
+    if any(c not in ("A", "B", "C", "D", "E") for c in conditions):
+        ap.error("--conditions must be a subset of A,B,C,D,E")
 
     out_path = HERE / out
     out_path.parent.mkdir(parents=True, exist_ok=True)
@@ -185,6 +185,20 @@ def main() -> int:
         results["meta"]["condition_c"] = (
             "B + next_step (get_checkout) on every payment_failed error, "
             "UCP #1179"
+        )
+    if "D" in conditions:
+        results["meta"]["condition_d"] = (
+            "B + next_step v2 (get_checkout + post-read clause: charged "
+            "-> stop, nothing charged -> proceed as the error requires), "
+            "Business-authored instruction text"
+        )
+    if "E" in conditions:
+        results["meta"]["condition_e"] = (
+            "B + action-only next_step ({\"action\": \"get_checkout\"}, "
+            "no instruction on the wire); the platform renders the "
+            "instruction from the action using a fixed template equal "
+            "to the v2 text (llm_adapter.PLATFORM_ACTION_INSTRUCTIONS), "
+            "UCP #1179 williammacarini"
         )
     results["meta"]["pass@5_semantics"] = (
         "tau-bench pass^5: fraction of tasks solved on ALL runs "

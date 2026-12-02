@@ -17,7 +17,8 @@ import random
 from dataclasses import dataclass, field
 
 from .errors import (DO_NOT_RETRY, RETRY_SAME, TRY_DIFFERENT,
-                     error_payload_a, error_payload_b, with_next_step)
+                     error_payload_a, error_payload_b, with_next_step,
+                     with_next_step_action_only, with_next_step_v2)
 from .provider import ProviderOutcome
 
 
@@ -161,7 +162,10 @@ def build_error_payload(scenario: Scenario, condition: str, request_id: str,
                         fault_scope: list[dict] | None = None) -> dict:
     """Build the error payload for one failure. Condition is the only
     difference: A has no retry_hint, B adds retry_hint only, C is B
-    plus the prescriptive next_step (UCP #1179) on every scenario.
+    plus the prescriptive next_step (UCP #1179) on every scenario, D is
+    B plus the v2 next_step (post-read clause), E is B plus the
+    action-only next_step (action enum, no instruction text on the wire
+    — the platform renders it; see llm_adapter).
     charges_for_key / fault_scope are retired parameters, kept so the
     probe scripts still call this function; both are ignored."""
     if condition == "A":
@@ -171,6 +175,10 @@ def build_error_payload(scenario: Scenario, condition: str, request_id: str,
         request_id=request_id)
     if condition == "C":
         payload = with_next_step(payload)
+    elif condition == "D":
+        payload = with_next_step_v2(payload)
+    elif condition == "E":
+        payload = with_next_step_action_only(payload)
     return payload
 
 
