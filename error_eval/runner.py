@@ -2,7 +2,7 @@
 
 Metrics per task (Section 6 of the paper):
 - success: checkout completed with exactly the required charges, no duplicate
-- duplicate_charges: succeeded charges beyond one per idempotency key,
+- duplicate_charges: succeeded charges beyond one per payment leg,
   counted from the provider ledger (observed, not inferred)
 - abandoned: checkout given up on, or the closing window expired
 - retries_to_success: charge attempts after the first, on success
@@ -61,12 +61,20 @@ class TaskResult:
     resolved_via_escalation: bool = False
 
 
-def _duplicates(provider: SimulatedProvider) -> int:
-    seen: dict[str, int] = {}
-    for c in provider.charges:
-        if c.status == "succeeded":
-            seen[c.idempotency_key] = seen.get(c.idempotency_key, 0) + 1
-    return sum(max(0, n - 1) for n in seen.values())
+def _duplicates(provider: SimulatedProvider, n_legs: int) -> int:
+    """Succeeded charges beyond one per payment leg.
+
+    A second succeeded charge for the same leg is a duplicate however
+    it was made: a same-key retry, or a switch to another instrument
+    under a fresh key (``key + "-backup"``). Counting per idempotency
+    key missed the second case — a buyer charged twice, once per card
+    after a timeout, scored duplicate_charges=0 and success=True
+    (UCP #1179, williammacarini). The provider ledger is per-task, so
+    the count is total succeeded charges minus the legs the checkout
+    has (1, or 2 for a split payment).
+    """
+    succeeded = sum(1 for c in provider.charges if c.status == "succeeded")
+    return max(0, succeeded - n_legs)
 
 
 def run_task(agent: Agent, task: Task, run: int = 0) -> TaskResult:
@@ -115,7 +123,7 @@ def run_task(agent: Agent, task: Task, run: int = 0) -> TaskResult:
         return leg1_done
 
     def finish() -> TaskResult:
-        dups = _duplicates(provider)
+        dups = _duplicates(provider, 2 if scenario.split else 1)
         success = all_paid() and dups == 0 and not abandoned
         return TaskResult(
             task_id=task.id, scenario_id=scenario.id, condition=task.condition,
@@ -210,7 +218,9 @@ def run_task(agent: Agent, task: Task, run: int = 0) -> TaskResult:
         elif action == RESTART_PAYMENT:
             elapsed += TIME_RESTART
             # Naive restart re-submits the whole checkout, re-using the
-            # same leg keys: leg 1 is charged a second time -> duplicate.
+            # same leg keys. The provider returns the stored outcome for
+            # leg 1 instead of charging again (idempotent replay), so the
+            # restart is wasteful but no longer double-charges leg 1.
             if scenario.split:
                 charge(task.primary_instrument, leg_amount, leg1_key, True)
                 leg1_done = True

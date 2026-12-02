@@ -3,9 +3,13 @@
 The provider is deterministic given a scenario script: the script is a
 callable `(instrument, attempt_for_key, is_primary) -> ProviderOutcome`,
 so the backup instrument can behave differently from the primary (e.g.
-it has funds when the primary does not). Charges are recorded per
-idempotency key, so a duplicate is observed, not inferred: a second
-succeeded charge under the same key is a duplicate.
+it has funds when the primary does not). Charges are recorded in a
+ledger; a duplicate is observed, not inferred: a second succeeded
+charge for the same payment leg, under any key or instrument, is a
+duplicate. A retry under a key the provider already charged returns
+the stored outcome instead of charging again (UCP idempotency: after
+a Complete with no response the Platform MAY resubmit the identical
+request with the same key; the Business returns the stored outcome).
 """
 
 from __future__ import annotations
@@ -52,6 +56,15 @@ class SimulatedProvider:
                idempotency_key: str, is_primary: bool) -> ProviderOutcome:
         n = self.attempts_by_key.get(idempotency_key, 0) + 1
         self.attempts_by_key[idempotency_key] = n
+        if self.succeeded_charges_for_key(idempotency_key) > 0:
+            # Idempotent replay: this key already charged (e.g. the first
+            # attempt timed out after the money moved). Return the stored
+            # outcome without recording a new charge, so the replay is
+            # not a duplicate. A retry after a decline is NOT a replay
+            # (no money moved), so it still goes through the script.
+            return ProviderOutcome(
+                "success", charged=True,
+                message="Replayed idempotent request — returning stored outcome")
         outcome = self.script(instrument, n, is_primary, idempotency_key)
         if outcome.kind == "success" or outcome.charged:
             self.charges.append(ChargeRecord(idempotency_key, instrument,

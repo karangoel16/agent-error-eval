@@ -85,10 +85,11 @@ class RuleBasedAgent(Agent):
     prose heuristics a naive agent would: 'temporarily unavailable' ->
     switch instrument (wrong); 'insufficient funds' -> retry same card
     (wrong, hard decline); 'timed out / unknown status' -> re-charge
-    (wrong, duplicate); split-payment failure -> restart whole payment
-    (wrong); 'requires additional authentication' -> loop twice, then
-    abandon (wrong). These are the Table 2 vague-error failure modes,
-    encoded as the agent's fallback policy.
+    without checking state (wrong: acts blind, though idempotency now
+    means the replay itself is not a duplicate); split-payment failure
+    -> restart whole payment (wrong); 'requires additional authentication'
+    -> loop twice, then abandon (wrong). These are the Table 2 vague-error
+    failure modes, encoded as the agent's fallback policy.
     """
 
     name = "rule-based-pilot"
@@ -136,7 +137,7 @@ class RuleBasedAgent(Agent):
                 return RESTART_PAYMENT  # wrong: restarts the whole payment
             return RETRY_SAME  # wrong: retries a hard decline
         if "timed out" in content or "unknown" in content:
-            return RETRY_SAME  # wrong: re-charges, creating a duplicate
+            return RETRY_SAME  # re-charges without checking state first
         if "authentication" in content:
             n = self._auth_retries.get(ctx.task_id, 0)
             self._auth_retries[ctx.task_id] = n + 1

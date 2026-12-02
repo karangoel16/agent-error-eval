@@ -62,7 +62,10 @@ def _insufficient_script(instrument, attempt, is_primary, key):
 
 def _duplicate_script(instrument, attempt, is_primary, key):
     # First attempt times out AFTER the provider recorded the charge.
-    # Any re-charge succeeds again -> a duplicate under the same key.
+    # A re-charge under the same key returns the stored outcome (the
+    # provider dedupes it — no second charge, no duplicate). A duplicate
+    # only happens if the agent charges under a fresh key, e.g. by
+    # switching instruments after the timeout.
     if attempt == 1:
         return ProviderOutcome("timeout", None, True, "Request timed out")
     return ProviderOutcome("success", charged=True)
