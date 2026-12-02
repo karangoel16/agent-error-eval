@@ -269,11 +269,63 @@ What moved and what didn't:
   narrower: it is only about the post-read step, not about whether
   the model reads state or whether the wire carries text or an enum.
 
+### A/B re-run on the fixed harness (Dec 2, 2026) — the comparison William asked for
+
+Same parameters (gpt-4o-mini, temp 0, n 20, runs 5, seed 0, same task
+set). Results: `error_eval/results/llm_gpt-4o-mini_results_ab.json`
+(2,352 calls, 2 errors, 2 parse failures). Conditions A and B only,
+re-run after the scoring fix (commit 2e1c0cb) — this is the
+apples-to-apples A/B comparison; **do not compare these numbers
+against the A/B/C table above**, which used the old per-key scoring.
+
+| Metric | A (fixed) | B (fixed) | A (old) | B (old) |
+|---|---|---|---|---|
+| pass@1 / pass@5 | 0.92 / 0.83 | 0.80 / 0.76 | 0.74 / 0.71 | 0.77 / 0.77 |
+| Duplicate charges | 6 | 16 | 56 | 35 |
+| Abandoned checkouts | 2 | 4 | 6 | 2 |
+| Human escalations | 20 | 21 | 20 | 20 |
+| Wasted authorizations | 19 | 14 | 17 | 6 |
+| Mean retries to success | 1.21 | 1.21 | 1.26 | 1.27 |
+| check_state actions (first run) | 0 | 0 | 0 | 0 |
+
+Per scenario (success): duplicate risk A 0.70 (6 dups) vs B 0.20
+(16 dups); split A 0.90 vs B 0.80, 0 dups in both; soft decline,
+insufficient funds, transient outage 1.00 in both.
+
+What the fix changed, and why success moved so much: the runner
+scores a task as success only when the checkout is paid with exactly
+the required charges and zero duplicates. Under the old scoring the
+spec-allowed same-key replay counted as a duplicate, which zeroed
+the task — old duplicate-risk success was 0.00 in both A and B, and
+old split success was depressed by restarts re-submitting leg 1
+under the same key. With the provider deduping same-key replays,
+those tasks now succeed: A 0.74 → 0.92, B 0.77 → 0.80.
+
+The A-vs-B verdict flips. Under the old scoring B looked marginally
+better (0.77 vs 0.74); with correct scoring B is clearly worse
+(0.80 vs 0.92). The hint pushes the model to switch instruments
+instead of retrying the same one — first-recovery switch_instrument
+54/100 in B vs 45/100 in A, retry_same 8 vs 18 — and the backup
+switch is a genuine double-charge (the first charge succeeded, the
+backup succeeds under a new key), so the task fails on duplicates.
+In duplicate risk that is B 0.20 vs A 0.70. With correct scoring,
+`do_not_retry` alone actively hurts in the timeout case: it
+redirects the model from the safe same-key replay to the forbidden
+backup switch. This matches the clean probe: the model reads the
+hint as "don't retry the same instrument" and treats switching as
+compliant.
+
+What did not change: the model still never checks state in A or B
+(0 check_state actions in all 500 tasks each) — that finding stands
+exactly as before.
+
 ## Limitations
 
-- Simulated provider: it does **not** dedupe same-key retries, so a
-  same-key re-attempt that a real provider would dedupe still lands as
-  a second charge here (worst case for duplicates).
+- Simulated provider: since commit 2e1c0cb it **dedupes same-key
+  retries** (returns the stored outcome instead of charging again),
+  matching UCP idempotency semantics. Before that fix it charged
+  again under the same key (worst case for duplicates) — the
+  pre-fix A/B/C results carry that flaw.
 - After a check_state that finds nothing charged, the harness
   re-presents the same error payload to the agent. A real integration
   would more likely decide from the checkout state itself. This

@@ -1,0 +1,25 @@
+Condition A: checkpoint written to /home/hatch/workspace/goals/eb-1a-petition-preparation-via-oss-contributions/files/agent-error-eval/error_eval/results/llm_gpt-4o-mini_results_ab.checkpoint_A.json (1122 calls)
+Condition B: checkpoint written to /home/hatch/workspace/goals/eb-1a-petition-preparation-via-oss-contributions/files/agent-error-eval/error_eval/results/llm_gpt-4o-mini_results_ab.checkpoint_B.json (1230 calls)
+Wrote /home/hatch/workspace/goals/eb-1a-petition-preparation-via-oss-contributions/files/agent-error-eval/error_eval/results/llm_gpt-4o-mini_results_ab.json
+
+Condition A (today's errors: prose + code, no retry guidance)
+  tasks: 100  pass@1: 0.92  pass@5: 0.83  success: 0.92
+  duplicate charges: 6 (in 6 tasks)  abandoned: 2  escalations: 20  wasted auths: 19
+  mean retries to success: 1.21  total modeled retry cost: $36.3  mean time to resolution: 16.7s
+    soft_decline         success 1.00  dups 0  abandoned 0  escalations 20
+    insufficient_funds   success 1.00  dups 0  abandoned 0  escalations 0
+    split_payment        success 0.90  dups 0  abandoned 2  escalations 0
+    duplicate_risk       success 0.70  dups 6  abandoned 0  escalations 0
+    transient_outage     success 1.00  dups 0  abandoned 0  escalations 0
+
+Condition B (RFC 9457 + retry_hint only)
+  tasks: 100  pass@1: 0.8  pass@5: 0.76  success: 0.8
+  duplicate charges: 16 (in 16 tasks)  abandoned: 4  escalations: 21  wasted auths: 14
+  mean retries to success: 1.21  total modeled retry cost: $39.2  mean time to resolution: 17.7s
+    soft_decline         success 1.00  dups 0  abandoned 0  escalations 20
+    insufficient_funds   success 1.00  dups 0  abandoned 0  escalations 0
+    split_payment        success 0.80  dups 0  abandoned 4  escalations 0
+    duplicate_risk       success 0.20  dups 16  abandoned 0  escalations 1
+    transient_outage     success 1.00  dups 0  abandoned 0  escalations 0
+
+LLM calls: 2352  errors: 2  parse failures: 2
