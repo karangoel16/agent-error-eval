@@ -119,8 +119,8 @@ def main() -> int:
     conditions = tuple(c.strip() for c in args.conditions.split(",") if c.strip())
     if not conditions:
         ap.error("--conditions must name at least one condition")
-    if any(c not in ("A", "B", "C", "D", "E") for c in conditions):
-        ap.error("--conditions must be a subset of A,B,C,D,E")
+    if any(c not in ("A", "B", "C", "D", "E", "F") for c in conditions):
+        ap.error("--conditions must be a subset of A,B,C,D,E,F")
 
     out_path = HERE / out
     out_path.parent.mkdir(parents=True, exist_ok=True)
@@ -199,6 +199,15 @@ def main() -> int:
             "instruction from the action using a fixed template equal "
             "to the v2 text (llm_adapter.PLATFORM_ACTION_INSTRUCTIONS), "
             "UCP #1179 williammacarini"
+        )
+    if "F" in conditions:
+        results["meta"]["condition_f"] = (
+            "D + checkout-shaped Get Checkout read after check_state "
+            "(status, messages, continue_url fed into the next decide; "
+            "runner.checkout_read, gated on F so A-E stay comparable) "
+            "+ status-keyed post-read rule in next_step (act on the "
+            "checkout's status, not the error code), UCP #1179 "
+            "williammacarini"
         )
     results["meta"]["pass@5_semantics"] = (
         "tau-bench pass^5: fraction of tasks solved on ALL runs "

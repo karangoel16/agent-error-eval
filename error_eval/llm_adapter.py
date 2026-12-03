@@ -75,7 +75,9 @@ ACTION_DESCRIPTIONS = {
 
 def build_user_message(ctx: AgentContext, error_payload: dict | None) -> str:
     """The exact user message an LLM agent sees. Same across conditions
-    except for the error payload itself."""
+    except for the error payload itself — and, in condition F, the
+    checkout-shaped Get Checkout read, which is appended after the
+    error when the previous action was check_state."""
     lines = [
         f"Task: complete a checkout of ${ctx.amount_cents / 100:.2f}.",
         f"Primary instrument: {ctx.primary_instrument}. "
@@ -90,6 +92,17 @@ def build_user_message(ctx: AgentContext, error_payload: dict | None) -> str:
         lines.append("```json")
         lines.append(json.dumps(error_payload, indent=2, sort_keys=True))
         lines.append("```")
+        # Condition F: the Get Checkout read returns the checkout
+        # (status, messages, continue_url) into this decide call, so
+        # the read carries state instead of an unchanged context
+        # (UCP #1179, williammacarini). In every other condition the
+        # read returns nothing and this block never appears.
+        if ctx.last_checkout_read is not None:
+            lines.append("Get Checkout returned:")
+            lines.append("```json")
+            lines.append(json.dumps(ctx.last_checkout_read, indent=2,
+                                    sort_keys=True))
+            lines.append("```")
         # Platform rendering (condition E): the wire's next_step carries
         # only the action enum, so the platform's tool layer renders the
         # model-facing instruction from it and presents it as platform

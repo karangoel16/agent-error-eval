@@ -29,6 +29,7 @@ _CONDITION_LABELS = {
     "C": "B + next_step (get_checkout), UCP #1179",
     "D": "B + next_step v2 (post-read clause), Business-authored",
     "E": "B + action-only next_step, platform renders instruction",
+    "F": "D + checkout-shaped read + status-keyed post-read rule, UCP #1179",
 }
 
 

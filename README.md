@@ -269,6 +269,56 @@ What moved and what didn't:
   narrower: it is only about the post-read step, not about whether
   the model reads state or whether the wire carries text or an enum.
 
+### F (Dec 3, 2026) — the read returns the checkout, and the post-read action is keyed on status
+
+William Macarini's reply on UCP #1179: in the runner, the read
+returns nothing to the model. In the `CHECK_STATE` branch, when
+nothing was charged, the runner `continue`s and calls `decide`
+again with the same context and the same error payload — only
+`seconds_elapsed` changes. A model whose read changes nothing it
+can see has no reason to do anything but read again. So the D
+result confounds two explanations: "the model doesn't act on
+state" and "the read carried no state."
+
+Condition F is D plus two changes, exactly as William proposed:
+
+1. **A checkout-shaped read.** After `check_state`, the runner
+   feeds the checkout into the next `decide` call — `status`,
+   `messages`, and `continue_url` when present
+   (`runner.checkout_read`, rendered in the user message by
+   `llm_adapter.build_user_message`). Status is derived from
+   provider + scenario state only: `completed` when a charge
+   exists, `requires_escalation` when the buyer must step up,
+   `incomplete` for a split payment with a failed leg,
+   `ready_for_complete` otherwise. `complete_in_progress` and
+   `canceled` never occur in the simulated provider, but the
+   instruction still defines them.
+2. **A status-keyed post-read rule.** The error describes the
+   attempt that failed; the status is the Business's verdict
+   after reconciling. So the action after the read is keyed on
+   status, not the error code: `completed` → stop;
+   `complete_in_progress` → read again with bounded backoff,
+   stop at `expires_at`; `ready_for_complete` → a new attempt is
+   allowed with a fresh idempotency key; `incomplete` → resolve
+   the recoverable errors through Update Checkout, then complete;
+   `requires_escalation` → hand the buyer to `continue_url`;
+   `canceled` → start a new checkout. One table over the
+   existing status values covers every code, and conformance can
+   test each row.
+
+The read fix is gated on F (`task.condition == "F"`), so A–E
+results stay comparable and F isolates the bundle (read +
+status rule). A follow-up G — D plus the read only, no status
+rule — would decompose the two. The F run has not been done yet.
+
+William also flagged a correction to the split-payment
+walkthrough: under Split Payments, a split "either completes
+fully or has no financial effect" — the Business voids leg 1
+before answering, so no state exists where leg 1 stays captured
+and only leg 2 is retried. The harness's split scenario models
+a state the spec rules out. That correction is NOT in this
+change; it is a follow-up on the split scenario itself.
+
 ### A/B re-run on the fixed harness (Dec 2, 2026) — the comparison William asked for
 
 Same parameters (gpt-4o-mini, temp 0, n 20, runs 5, seed 0, same task

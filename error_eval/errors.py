@@ -3,7 +3,9 @@ problem details + retry_hint only) vs condition C (B + prescriptive
 next_step, UCP #1179) vs condition D (B + next_step v2, with a post-read
 clause) vs condition E (B + next_step carrying ONLY the action enum —
 the platform's tool layer renders the instruction; UCP #1179,
-williammacarini).
+williammacarini) vs condition F (D + a checkout-shaped Get Checkout
+read after check_state, and a status-keyed post-read rule in next_step;
+UCP #1179, williammacarini, Dec 3, 2026).
 
 The conditions differ ONLY in the error payload. Same provider
 behaviour, same scenario, same agent prompt. The payload is the only
@@ -130,6 +132,46 @@ def with_next_step_action_only(payload: dict) -> dict:
     key on the wire — the platform renders it (llm_adapter)."""
     out = copy.deepcopy(payload)
     out["next_step"] = dict(NEXT_STEP_ACTION_ONLY)
+    return out
+
+
+# Status-keyed next_step (condition F): the v2 instruction, with the
+# post-read clause replaced by William Macarini's status table (UCP
+# #1179, Dec 3, 2026). The error describes the attempt that failed;
+# the checkout status is the Business's current verdict, after
+# reconciling — so the action after the read is keyed on status, not
+# on the error code. One table over the existing status values covers
+# every code, and conformance can test each row: given a status, the
+# next operation is the listed one, and never a new charge outside
+# ready_for_complete.
+NEXT_STEP_F = {
+    "action": "get_checkout",
+    "instruction": "Before any new charge attempt, you MUST read the "
+                   "checkout state (Get Checkout). Do not charge any "
+                   "instrument until you have. After reading it, act "
+                   "on the checkout's status: if completed, stop — the "
+                   "payment exists, do not charge again. If "
+                   "complete_in_progress, read again with bounded "
+                   "backoff and stop at expires_at; do not start a new "
+                   "Complete. If ready_for_complete, a new attempt is "
+                   "allowed — use a new Complete with a fresh "
+                   "idempotency key, and follow retry_hint if the read "
+                   "carries one. If incomplete, resolve the "
+                   "recoverable errors through Update Checkout (for "
+                   "example, collect another instrument), then "
+                   "complete. If requires_escalation, hand the buyer "
+                   "to continue_url. If canceled, start a new "
+                   "checkout.",
+}
+
+
+def with_next_step_f(payload: dict) -> dict:
+    """Return a copy of a condition-B payload with the status-keyed
+    next_step attached (condition F intervention). Same shape as v2 —
+    one action, one instruction — with the post-read clause replaced
+    by the status table."""
+    out = copy.deepcopy(payload)
+    out["next_step"] = dict(NEXT_STEP_F)
     return out
 
 
