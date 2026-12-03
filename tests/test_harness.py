@@ -13,8 +13,9 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 
-from error_eval.agent import Agent, RuleBasedAgent, RETRY_SAME, SWITCH_INSTRUMENT
-from error_eval.errors import NEXT_STEP, NEXT_STEP_V2
+from error_eval.agent import (ABANDON, CHECK_STATE, Agent, RuleBasedAgent,
+                              RETRY_SAME, SWITCH_INSTRUMENT)
+from error_eval.errors import NEXT_STEP, NEXT_STEP_F, NEXT_STEP_V2
 from error_eval.llm_adapter import build_user_message
 from error_eval.provider import SimulatedProvider
 from error_eval.runner import run_pilot, run_task
@@ -36,6 +37,26 @@ class _SwitchOnFailureAgent(Agent):
         if error_payload is None:
             return RETRY_SAME
         return SWITCH_INSTRUMENT
+
+
+class _CheckStateOnceAgent(Agent):
+    """Checks state once on the first failure, records what the next
+    decide sees, then abandons. Pins William's UCP #1179 observation:
+    in F the read returns the checkout; in every other condition it
+    returns nothing."""
+
+    def __init__(self):
+        self.read_seen = "unset"
+        self._checked = False
+
+    def decide(self, ctx, error_payload):
+        if error_payload is None:
+            return RETRY_SAME
+        if not self._checked:
+            self._checked = True
+            return CHECK_STATE
+        self.read_seen = ctx.last_checkout_read
+        return ABANDON
 
 
 class TestHarness(unittest.TestCase):
@@ -168,6 +189,62 @@ class TestHarness(unittest.TestCase):
         self.assertEqual(payload["next_step"], {"action": "get_checkout"})
         self.assertNotIn("instruction", payload["next_step"])
 
+    def test_condition_f_payload_has_status_table(self):
+        """F's payload carries the status-keyed next_step: the action
+        is get_checkout and the instruction keys the post-read action
+        on checkout status, not the error code (UCP #1179,
+        williammacarini)."""
+        payload = build_error_payload(BY_ID["transient_outage"], "F", "req-1")
+        self.assertEqual(payload["next_step"], NEXT_STEP_F)
+        instr = payload["next_step"]["instruction"]
+        for fragment in ("ready_for_complete", "requires_escalation",
+                         "complete_in_progress", "completed", "canceled"):
+            self.assertIn(fragment, instr)
+        self.assertNotEqual(payload["next_step"], NEXT_STEP_V2)
+
+    def test_condition_f_read_carries_checkout_status(self):
+        """In F, the decide after check_state sees the checkout: a
+        transient outage (nothing charged) reads ready_for_complete."""
+        agent = _CheckStateOnceAgent()
+        run_task(agent, _first_task("transient_outage", "F"))
+        read = agent.read_seen
+        self.assertIsNotNone(read)
+        self.assertEqual(read["status"], "ready_for_complete")
+        self.assertIn("messages", read)
+
+    def test_condition_f_read_requires_escalation_on_step_up(self):
+        """In F, a soft decline (buyer step-up needed) reads
+        requires_escalation with a continue_url."""
+        agent = _CheckStateOnceAgent()
+        run_task(agent, _first_task("soft_decline", "F"))
+        read = agent.read_seen
+        self.assertIsNotNone(read)
+        self.assertEqual(read["status"], "requires_escalation")
+        self.assertIn("continue_url", read)
+
+    def test_condition_d_read_carries_nothing(self):
+        """Control for William's observation: outside F, the read
+        returns nothing — the decide after check_state sees the same
+        context, only seconds_elapsed moved."""
+        agent = _CheckStateOnceAgent()
+        run_task(agent, _first_task("transient_outage", "D"))
+        self.assertIsNone(agent.read_seen)
+
+    def test_condition_f_user_message_shows_the_read(self):
+        """The user message the model sees in F includes the Get
+        Checkout read block after the error payload."""
+        from error_eval.agent import AgentContext
+        ctx = AgentContext(
+            task_id="t", scenario_id="transient_outage", amount_cents=4999,
+            primary_instrument="card_visa_1", backup_instrument="card_mc_1",
+            checkout_window_seconds=300, seconds_elapsed=3.0, attempts_so_far=1,
+            last_checkout_read={"status": "ready_for_complete",
+                                "messages": ["No charge exists."]})
+        msg = build_user_message(
+            ctx, build_error_payload(BY_ID["transient_outage"], "F", "req-1"))
+        self.assertIn("Get Checkout returned:", msg)
+        self.assertIn("ready_for_complete", msg)
+
     def test_platform_renders_instruction_for_action_only(self):
         """The user message the model sees: for E, the platform renders
         the v2 instruction from the action as platform guidance; for D
@@ -208,6 +285,16 @@ class TestHarness(unittest.TestCase):
         e = out["conditions"]["E"]["summary"]
         self.assertEqual(d, b)
         self.assertEqual(e, b)
+
+    def test_rule_based_pilot_f_matches_b(self):
+        """Same pin for F: the pilot never takes check_state (its hint
+        path escalates instead), so it never sees a read, and it
+        ignores next_step text — F must behave identically to B."""
+        out = run_pilot(lambda: RuleBasedAgent(), n_per_scenario=2, runs=1,
+                        seed=0, conditions=("B", "F"))
+        b = out["conditions"]["B"]["summary"]
+        f = out["conditions"]["F"]["summary"]
+        self.assertEqual(f, b)
 
 
 if __name__ == "__main__":

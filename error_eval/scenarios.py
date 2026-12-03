@@ -18,7 +18,8 @@ from dataclasses import dataclass, field
 
 from .errors import (DO_NOT_RETRY, RETRY_SAME, TRY_DIFFERENT,
                      error_payload_a, error_payload_b, with_next_step,
-                     with_next_step_action_only, with_next_step_v2)
+                     with_next_step_action_only, with_next_step_f,
+                     with_next_step_v2)
 from .provider import ProviderOutcome
 
 
@@ -165,7 +166,10 @@ def build_error_payload(scenario: Scenario, condition: str, request_id: str,
     plus the prescriptive next_step (UCP #1179) on every scenario, D is
     B plus the v2 next_step (post-read clause), E is B plus the
     action-only next_step (action enum, no instruction text on the wire
-    — the platform renders it; see llm_adapter).
+    — the platform renders it; see llm_adapter), F is B plus the
+    status-keyed next_step (post-read action keyed on checkout status,
+    not the error code; the checkout-shaped read itself is a runner
+    change, gated on F — see runner.checkout_read).
     charges_for_key / fault_scope are retired parameters, kept so the
     probe scripts still call this function; both are ignored."""
     if condition == "A":
@@ -179,6 +183,8 @@ def build_error_payload(scenario: Scenario, condition: str, request_id: str,
         payload = with_next_step_v2(payload)
     elif condition == "E":
         payload = with_next_step_action_only(payload)
+    elif condition == "F":
+        payload = with_next_step_f(payload)
     return payload
 
 

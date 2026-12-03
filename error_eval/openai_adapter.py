@@ -5,7 +5,7 @@ never touches the workspace: it is applied as a dynamic-credential
 surrogate (``hsurr:*``) via the bundled ``dynamic_credentials`` helper
 and replaced with the real key by authd/Sentinel on egress. The
 credential is the ``custom.openai`` connector (api_key, bearer_header,
-host api.openai.com); the user submits the key through Muse's secure
+host api.openai.com); the user submits the key through a secure
 capture page, never in chat or in a file.
 
 Auth failures (401/403) raise immediately — a wrong key or placement
@@ -15,7 +15,7 @@ empty reply, which the harness maps to ``escalate`` (never charge on an
 unparsed reply).
 
 NOTE for publication: this imports the ``dynamic_credentials`` helper
-from the local Muse skill tree. A published copy of the harness should
+from the local skill tree. A published copy of the harness should
 vendor that helper (or take the key from the environment) instead.
 """
 

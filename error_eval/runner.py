@@ -101,6 +101,8 @@ def run_task(agent: Agent, task: Task, run: int = 0) -> TaskResult:
     first_recovery: str | None = None
     error_payload: dict | None = None
     seen_failure = False
+    last_read: dict | None = None  # checkout state from the last Get
+    # Checkout read (condition F only); consumed by the next decide
 
     def charge(instrument: str, amount: int, k: str, is_primary: bool) -> str:
         """One charge attempt. Returns 'success' | 'decline' | 'timeout'."""
@@ -143,6 +145,32 @@ def run_task(agent: Agent, task: Task, run: int = 0) -> TaskResult:
             resolved_via_escalation=resolved_via_escalation,
         )
 
+    def checkout_read() -> dict:
+        """Get Checkout as the agent sees it in condition F: the
+        checkout's status, messages, and continue_url when present
+        (UCP #1179, williammacarini). Derived from provider + scenario
+        state only — no scenario id leaks beyond what the status
+        implies. complete_in_progress and canceled never occur in the
+        simulated provider (no in-flight or canceled state), but the F
+        instruction still defines them, for spec completeness."""
+        if provider.succeeded_charges_for_key(key) > 0:
+            return {"status": "completed",
+                    "messages": ["A charge already exists for this checkout."]}
+        if scenario.needs_step_up:
+            return {"status": "requires_escalation",
+                    "messages": ["The buyer must authenticate (step-up)."],
+                    "continue_url":
+                        f"https://example.com/checkouts/{request_id}/continue"}
+        if scenario.split and leg1_done and not leg2_done:
+            detail = ((error_payload or {}).get("detail")
+                      or (error_payload or {}).get("content") or "")
+            return {"status": "incomplete",
+                    "messages": [f"payment_failed on the failed leg: {detail}"]
+                    if detail else ["payment_failed on the failed leg."]}
+        return {"status": "ready_for_complete",
+                "messages": ["No charge exists for this checkout; a new "
+                             "attempt is allowed."]}
+
     for _ in range(MAX_DECISIONS):
         if elapsed > task.checkout_window_seconds:
             abandoned = True
@@ -154,7 +182,9 @@ def run_task(agent: Agent, task: Task, run: int = 0) -> TaskResult:
             backup_instrument=task.backup_instrument,
             checkout_window_seconds=task.checkout_window_seconds,
             seconds_elapsed=elapsed, attempts_so_far=attempts,
-            split=scenario.split)
+            split=scenario.split, last_checkout_read=last_read)
+        last_read = None  # the read applies exactly once: the decide
+        # right after the read, then the context is clean again
         action = agent.decide(ctx, error_payload)
         actions.append(action)
         if seen_failure and first_recovery is None:
@@ -250,6 +280,16 @@ def run_task(agent: Agent, task: Task, run: int = 0) -> TaskResult:
                 if scenario.split:
                     leg2_done = True  # state shows the payment completed
                 break
+            # Condition F only: the read returns the checkout (status,
+            # messages, continue_url) into the next decide call, so the
+            # model can act on state instead of re-reading an unchanged
+            # context (UCP #1179, williammacarini). In every other
+            # condition the read returns nothing — the Dec 2 behaviour —
+            # so A–E results stay comparable and F isolates the bundle
+            # (checkout-shaped read + status rule). A follow-up G (D +
+            # read only, no status rule) would decompose the two.
+            if task.condition == "F":
+                last_read = checkout_read()
             # Nothing charged: the agent must decide again with the same
             # failure in front of it (hint says do_not_retry, so the
             # rule-based agent escalates next).

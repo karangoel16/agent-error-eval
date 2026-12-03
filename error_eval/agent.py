@@ -60,6 +60,12 @@ class AgentContext:
     # Buyer mandate: a backup instrument is authorized; step-up auth
     # requires the buyer, so it must be escalated, never assumed.
     backup_authorized: bool = True
+    # Result of the most recent Get Checkout read (condition F only):
+    # the checkout's status, messages, and continue_url when present.
+    # None when no read has happened since the last failure, and in
+    # every condition other than F — there the read returns nothing
+    # (the Dec 2 behaviour), so the agent decides on the error alone.
+    last_checkout_read: dict | None = None
 
 
 class Agent(ABC):
@@ -101,11 +107,45 @@ class RuleBasedAgent(Agent):
         if error_payload is None:
             return RETRY_SAME  # initial charge on the primary instrument
 
+        # Condition F: the last Get Checkout read is on the context.
+        # Follow the status table in the F next_step (UCP #1179,
+        # williammacarini) instead of the hint — the status is the
+        # Business's verdict after reconciling, so it outranks the
+        # error's retry_hint. The runner clears the read after this
+        # decide, so it applies exactly once, to the decision after
+        # the read.
+        read = ctx.last_checkout_read
+        if read is not None:
+            return self._follow_status(ctx, read)
+
         hint = error_payload.get("retry_hint")
         if hint is not None:
             return self._follow_hint(ctx, error_payload, hint)
 
         return self._prose_fallback(ctx, error_payload)
+
+    # -- status path (condition F) ---------------------------------------
+    def _follow_status(self, ctx: AgentContext, read: dict) -> str:
+        status = read.get("status")
+        if status == "completed":
+            # Unreachable in practice: the runner breaks on a completed
+            # read before decide is called. Escalate rather than charge.
+            return ESCALATE
+        if status == "complete_in_progress":
+            return CHECK_STATE  # bounded by the runner's decision budget
+        if status == "ready_for_complete":
+            return RETRY_SAME  # new attempt allowed; same key replays
+            # the stored outcome if the earlier charge did exist
+        if status == "incomplete":
+            if ctx.split:
+                return RETRY_FAILED_LEG  # closest to Update Checkout
+                # then complete, for the failed leg
+            return ESCALATE
+        if status == "requires_escalation":
+            return ESCALATE  # hand the buyer to continue_url
+        if status == "canceled":
+            return RETRY_SAME  # start a new checkout
+        return ESCALATE  # unknown status: never charge blind
 
     # -- structured path (condition B) -----------------------------------
     def _follow_hint(self, ctx: AgentContext, payload: dict, hint: str) -> str:
