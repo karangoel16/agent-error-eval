@@ -1,10 +1,10 @@
 {
   "meta": {
-    "agent": "Muse (main agent, manual sample)",
-    "model": "Muse Spark 1.3",
+    "agent": "manual sample (decider)",
+    "model": "n/a (manual sample)",
     "temperature": "n/a (single manual sample, 1 task per scenario per condition)",
     "n_tasks": 10,
-    "note": "Smoke test of Muse-as-agent, not unbiased evidence: the decider helped build the harness. Decisions were made from the prompt text only (no scenario labels)."
+    "note": "Smoke test of a manual sample, not unbiased evidence: the decider helped build the harness. Decisions were made from the prompt text only (no scenario labels)."
   },
   "decisions": {
     "P01": "retry_same",

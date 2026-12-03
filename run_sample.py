@@ -1,21 +1,21 @@
 #!/usr/bin/env python3
-"""Muse-as-agent sample: 1 task per scenario per condition (10 tasks).
+"""Manual sample: 1 task per scenario per condition (10 tasks).
 
 Two phases:
   1. --dump-prompts : run each task with a dump agent that captures the
      exact user message the LLM adapter would build (system prompt +
      error payload JSON) at the first failure, then abandons. Writes
-     muse_sample/prompts.json (id -> prompt text ONLY, no scenario
-     labels) and muse_sample/mapping.json (id -> task_id). The decider
+     sample/prompts.json (id -> prompt text ONLY, no scenario
+     labels) and sample/mapping.json (id -> task_id). The decider
      reads ONLY prompts.json, so decisions come from the payload text.
   2. --run decisions.json : execute the 10 tasks through the real
      runner with the recorded decisions, write
-     muse_sample/muse_sample_results.json and print a table.
+     sample/sample_results.json and print a table.
 
 Usage:
-    python3 run_muse_sample.py --dump-prompts
-    # ... decider writes muse_sample/decisions.json as {prompt_id: action} ...
-    python3 run_muse_sample.py --run muse_sample/decisions.json
+    python3 run_sample.py --dump-prompts
+    # ... decider writes sample/decisions.json as {prompt_id: action} ...
+    python3 run_sample.py --run sample/decisions.json
 """
 
 from __future__ import annotations
@@ -33,13 +33,13 @@ from error_eval.llm_adapter import SYSTEM_PROMPT, build_user_message
 from error_eval.runner import run_task, summarize
 from error_eval.scenarios import make_tasks
 
-SAMPLE_DIR = HERE / "muse_sample"
+SAMPLE_DIR = HERE / "sample"
 
 
 class DumpAgent(Agent):
     """Captures the first-failure prompt, then abandons (dump phase)."""
 
-    name = "muse-sample-dump"
+    name = "sample-dump"
 
     def __init__(self):
         self.captured: list[dict] = []
@@ -57,7 +57,7 @@ class DumpAgent(Agent):
 class RecordedDecisionAgent(Agent):
     """Replays decisions recorded by the decider (run phase)."""
 
-    name = "muse-sample"
+    name = "sample"
 
     def __init__(self, decisions: list[str]):
         self._decisions = list(decisions)
@@ -109,11 +109,11 @@ def run_sample(decisions_path: Path) -> int:
     summary = summarize(results)
     out = {
         "meta": {
-            "agent": "Muse (main agent, manual sample)",
-            "model": "Muse Spark 1.3",
+            "agent": "manual sample (decider)",
+            "model": "n/a (manual sample)",
             "temperature": "n/a (single manual sample, 1 task per scenario per condition)",
             "n_tasks": len(results),
-            "note": "Smoke test of Muse-as-agent, not unbiased evidence: "
+            "note": "Smoke test of a manual sample, not unbiased evidence: "
                     "the decider helped build the harness. Decisions were "
                     "made from the prompt text only (no scenario labels).",
         },
@@ -130,9 +130,9 @@ def run_sample(decisions_path: Path) -> int:
             for r in results
         ],
     }
-    (SAMPLE_DIR / "muse_sample_results.json").write_text(
+    (SAMPLE_DIR / "sample_results.json").write_text(
         json.dumps(out, indent=2))
-    print(f"Wrote {SAMPLE_DIR / 'muse_sample_results.json'}")
+    print(f"Wrote {SAMPLE_DIR / 'sample_results.json'}")
     for cond in ("A", "B"):
         s = summarize([r for r in results if r.condition == cond])
         print(f"\nCondition {cond}: success {s['task_success_rate']}  "
