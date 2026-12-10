@@ -27,7 +27,7 @@ class ChargeRecord:
     idempotency_key: str
     instrument: str
     amount_cents: int
-    status: str  # "succeeded" | "failed" | "refunded"
+    status: str  # "succeeded" | "failed" | "refunded" | "voided"
 
 
 @dataclass
@@ -87,5 +87,21 @@ class SimulatedProvider:
         for c in reversed(self.charges):
             if c.idempotency_key == idempotency_key and c.status == "succeeded":
                 c.status = "refunded"
+                return True
+        return False
+
+    def void(self, idempotency_key: str) -> bool:
+        """Void the most recent succeeded charge for a key, if any.
+
+        A void is an authorization reversal, not a refund of captured
+        funds: the money never moved. Split payments are atomic (UCP
+        #1179, williammacarini): when one leg fails, the other leg's
+        charge is voided, so the payment has no financial effect and a
+        later re-charge under the same key is a fresh charge, not a
+        replay — the idempotent-replay guard only fires while a
+        succeeded charge stands."""
+        for c in reversed(self.charges):
+            if c.idempotency_key == idempotency_key and c.status == "succeeded":
+                c.status = "voided"
                 return True
         return False
