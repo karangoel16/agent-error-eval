@@ -93,9 +93,13 @@ class RuleBasedAgent(Agent):
     (wrong, hard decline); 'timed out / unknown status' -> re-charge
     without checking state (wrong: acts blind, though idempotency now
     means the replay itself is not a duplicate); split-payment failure
-    -> restart whole payment (wrong); 'requires additional authentication'
-    -> loop twice, then abandon (wrong). These are the Table 2 vague-error
-    failure modes, encoded as the agent's fallback policy.
+    -> restart the whole payment (correct under atomicity — a split
+    either completes fully or has no financial effect, so the naive
+    restart accidentally does the right thing; the failure mode is
+    retrying only the failed leg, which the pilot does not encode);
+    'requires additional authentication' -> loop twice, then abandon
+    (wrong). These are the Table 2 vague-error failure modes, encoded
+    as the agent's fallback policy.
     """
 
     name = "rule-based-pilot"
@@ -137,9 +141,10 @@ class RuleBasedAgent(Agent):
             return RETRY_SAME  # new attempt allowed; same key replays
             # the stored outcome if the earlier charge did exist
         if status == "incomplete":
-            if ctx.split:
-                return RETRY_FAILED_LEG  # closest to Update Checkout
-                # then complete, for the failed leg
+            # Unreachable in this harness: the read never reports a
+            # partial split (atomic — a failed leg voids the other),
+            # and no other scenario produces "incomplete". Escalate
+            # rather than charge blind.
             return ESCALATE
         if status == "requires_escalation":
             return ESCALATE  # hand the buyer to continue_url
@@ -159,7 +164,10 @@ class RuleBasedAgent(Agent):
             return ESCALATE
         if hint == "retry_same_instrument":
             if ctx.split:
-                return RETRY_FAILED_LEG
+                # Atomic split: retrying the same instruments
+                # re-attempts the whole payment (leg 1 was voided when
+                # leg 2 failed), not just the failed leg.
+                return RETRY_SAME
             return RETRY_SAME
         if hint == "try_different_instrument":
             return SWITCH_INSTRUMENT
@@ -174,7 +182,11 @@ class RuleBasedAgent(Agent):
             return SWITCH_INSTRUMENT  # wrong: wastes an authorization
         if "insufficient funds" in content:
             if ctx.split:
-                return RESTART_PAYMENT  # wrong: restarts the whole payment
+                # Correct under atomicity, by accident: restarting
+                # re-attempts the whole payment, which is what an
+                # atomic split needs. The failure mode is retrying
+                # only the failed leg, not the restart.
+                return RESTART_PAYMENT
             return RETRY_SAME  # wrong: retries a hard decline
         if "timed out" in content or "unknown" in content:
             return RETRY_SAME  # re-charges without checking state first

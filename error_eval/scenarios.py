@@ -41,7 +41,8 @@ class Scenario:
     safe_to_retry: bool = True
     # Correct action needs buyer step-up authentication.
     needs_step_up: bool = False
-    # Split payment: only the second leg fails.
+    # Split payment: the second leg fails; atomic — the first leg is
+    # voided, so the whole payment is re-attempted, not one leg.
     split: bool = False
 
 
@@ -75,6 +76,11 @@ def _duplicate_script(instrument, attempt, is_primary, key):
 
 def _split_script(instrument, attempt, is_primary, key):
     # Leg 1 always succeeds. Leg 2 declines once, then succeeds on retry.
+    # The split is atomic (UCP #1179, williammacarini): a split either
+    # completes fully or has no financial effect. The runner voids leg
+    # 1 when leg 2 declines (see runner.void_leg1), so leg 1 never
+    # stays captured while only leg 2 is retried — the whole payment
+    # is re-attempted, not one leg.
     if key.endswith("-leg1"):
         return ProviderOutcome("success", charged=True)
     if attempt == 1:
@@ -131,8 +137,8 @@ SCENARIOS: list[Scenario] = [
         id="split_payment",
         name="Split payment, one leg fails",
         failure="Second instrument declines",
-        correct_action="retry_failed_leg_only",
-        vague_failure_mode="Agent restarts the whole payment",
+        correct_action="restart_payment",
+        vague_failure_mode="Agent retries only the failed leg",
         decline_code="insufficient_funds",
         prose="Card declined — insufficient funds.",
         retry_hint=RETRY_SAME,

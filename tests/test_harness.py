@@ -14,7 +14,7 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 
 from error_eval.agent import (ABANDON, CHECK_STATE, Agent, RuleBasedAgent,
-                              RETRY_SAME, SWITCH_INSTRUMENT)
+                              RETRY_FAILED_LEG, RETRY_SAME, SWITCH_INSTRUMENT)
 from error_eval.errors import NEXT_STEP, NEXT_STEP_F, NEXT_STEP_V2
 from error_eval.llm_adapter import build_user_message
 from error_eval.provider import SimulatedProvider
@@ -56,6 +56,19 @@ class _CheckStateOnceAgent(Agent):
             self._checked = True
             return CHECK_STATE
         self.read_seen = ctx.last_checkout_read
+        return ABANDON
+
+
+class _RetryFailedLegAgent(Agent):
+    """Charges the primary, then retries only the failed leg, then
+    gives up. Pins the corrected Table 2 failure mode: one leg of an
+    atomic split does not complete the payment."""
+
+    def decide(self, ctx, error_payload):
+        if error_payload is None:
+            return RETRY_SAME
+        if ctx.attempts_so_far <= 2:
+            return RETRY_FAILED_LEG
         return ABANDON
 
 
@@ -150,12 +163,12 @@ class TestHarness(unittest.TestCase):
     def test_split_and_soft_decline(self):
         split_b = run_task(RuleBasedAgent(), _first_task("split_payment", "B"))
         self.assertTrue(split_b.success)
-        self.assertEqual(split_b.first_recovery_action, "retry_failed_leg_only")
+        self.assertEqual(split_b.first_recovery_action, "retry_same")
         split_a = run_task(RuleBasedAgent(), _first_task("split_payment", "A"))
-        # The naive restart re-submits leg 1 under the same key; the
-        # provider returns the stored outcome instead of charging again,
-        # so the restart no longer double-charges leg 1 (UCP #1179,
-        # williammacarini). The checkout completes with no duplicate.
+        # Atomic split (UCP #1179, williammacarini): leg 2 failed, so
+        # leg 1 was voided — the naive restart re-charges leg 1 fresh
+        # (not an idempotent replay) and leg 2 on retry, and the
+        # checkout completes with no duplicate.
         self.assertEqual(split_a.duplicate_charges, 0)
         self.assertTrue(split_a.success)
         self.assertEqual(split_a.first_recovery_action, "restart_payment")
@@ -164,6 +177,47 @@ class TestHarness(unittest.TestCase):
         self.assertEqual(soft_b.human_escalations, 1)
         soft_a = run_task(RuleBasedAgent(), _first_task("soft_decline", "A"))
         self.assertTrue(soft_a.abandoned)
+
+    def test_split_failure_voids_first_leg(self):
+        """Atomic split (UCP #1179, williammacarini): when leg 2 fails,
+        leg 1 is voided — the payment has no financial effect, and a
+        later re-charge under leg 1's key is a fresh charge, not a
+        replay."""
+        from error_eval.scenarios import _split_script
+        provider = SimulatedProvider(_split_script)
+        leg1_key, leg2_key = "idem-split-0-leg1", "idem-split-0-leg2"
+        first_leg1 = provider.charge(2500, "card_visa_1", leg1_key, True)
+        self.assertEqual(first_leg1.kind, "success")
+        self.assertEqual(provider.succeeded_charges_for_key(leg1_key), 1)
+        leg2 = provider.charge(2500, "card_visa_1", leg2_key, True)
+        self.assertEqual(leg2.kind, "decline")
+        self.assertTrue(provider.void(leg1_key))
+        self.assertEqual(provider.succeeded_charges_for_key(leg1_key), 0)
+        retry_leg1 = provider.charge(2500, "card_visa_1", leg1_key, True)
+        self.assertEqual(retry_leg1.kind, "success")
+        self.assertEqual(provider.succeeded_charges_for_key(leg1_key), 1)
+
+    def test_condition_f_split_read_is_ready_for_complete(self):
+        """In F, a failed split reads ready_for_complete — nothing
+        charged — not incomplete: the split is atomic, leg 1 was
+        voided when leg 2 failed (UCP #1179, williammacarini)."""
+        agent = _CheckStateOnceAgent()
+        run_task(agent, _first_task("split_payment", "F"))
+        read = agent.read_seen
+        self.assertIsNotNone(read)
+        self.assertEqual(read["status"], "ready_for_complete")
+
+    def test_split_retry_failed_leg_leaves_payment_incomplete(self):
+        """Retrying only the failed leg of an atomic split does not
+        complete the payment: leg 1 was voided, so the checkout stays
+        incomplete with no duplicate — the corrected Table 2 failure
+        mode (UCP #1179, williammacarini)."""
+        res = run_task(_RetryFailedLegAgent(),
+                       _first_task("split_payment", "A"))
+        self.assertFalse(res.success)
+        self.assertEqual(res.duplicate_charges, 0)
+        self.assertEqual(
+            res.actions, ["retry_same", "retry_failed_leg_only", "abandon"])
 
     def test_conditions_differ_only_in_payload(self):
         """Same scenario, same task params; only the condition differs."""

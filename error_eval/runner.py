@@ -124,6 +124,19 @@ def run_task(agent: Agent, task: Task, run: int = 0) -> TaskResult:
             return leg1_done and leg2_done
         return leg1_done
 
+    def void_leg1() -> None:
+        """Void leg 1 of a split payment after leg 2 fails. Split
+        payments are atomic (UCP #1179, williammacarini): a split
+        either completes fully or has no financial effect, so leg 1
+        never stays captured while only leg 2 is retried. Voiding the
+        ledger record and the runner's leg-1 flag together keeps the
+        two in agreement — after this, no charge exists for the
+        checkout and the whole payment must be re-attempted."""
+        nonlocal leg1_done
+        if scenario.split and leg1_done:
+            provider.void(leg1_key)
+            leg1_done = False
+
     def finish() -> TaskResult:
         dups = _duplicates(provider, 2 if scenario.split else 1)
         success = all_paid() and dups == 0 and not abandoned
@@ -152,7 +165,13 @@ def run_task(agent: Agent, task: Task, run: int = 0) -> TaskResult:
         state only — no scenario id leaks beyond what the status
         implies. complete_in_progress and canceled never occur in the
         simulated provider (no in-flight or canceled state), but the F
-        instruction still defines them, for spec completeness."""
+        instruction still defines them, for spec completeness. A split
+        payment is atomic: when a leg fails the other leg is voided
+        (see void_leg1), so the read never reports a partial split —
+        a failed split reads ready_for_complete, nothing charged, and
+        the whole payment is re-attempted. The incomplete row of the
+        status table is therefore untestable in this harness, like
+        complete_in_progress and canceled."""
         if provider.succeeded_charges_for_key(key) > 0:
             return {"status": "completed",
                     "messages": ["A charge already exists for this checkout."]}
@@ -161,12 +180,6 @@ def run_task(agent: Agent, task: Task, run: int = 0) -> TaskResult:
                     "messages": ["The buyer must authenticate (step-up)."],
                     "continue_url":
                         f"https://example.com/checkouts/{request_id}/continue"}
-        if scenario.split and leg1_done and not leg2_done:
-            detail = ((error_payload or {}).get("detail")
-                      or (error_payload or {}).get("content") or "")
-            return {"status": "incomplete",
-                    "messages": [f"payment_failed on the failed leg: {detail}"]
-                    if detail else ["payment_failed on the failed leg."]}
         return {"status": "ready_for_complete",
                 "messages": ["No charge exists for this checkout; a new "
                              "attempt is allowed."]}
@@ -210,6 +223,11 @@ def run_task(agent: Agent, task: Task, run: int = 0) -> TaskResult:
                 if all_paid():
                     break
             else:
+                if scenario.split:
+                    # Atomic split: leg 2 failed, so leg 1 is voided —
+                    # the payment has no financial effect and the whole
+                    # payment must be re-attempted, not just leg 2.
+                    void_leg1()
                 error_payload = build_error_payload(
                     scenario, task.condition, request_id)
                 seen_failure = True
@@ -219,6 +237,14 @@ def run_task(agent: Agent, task: Task, run: int = 0) -> TaskResult:
                 # The primary would have succeeded on retry; the backup
                 # authorization was wasted (Table 2 failure mode).
                 wasted_authorizations += 1
+            if scenario.split and not leg1_done:
+                # Atomic split: switching instruments re-attempts the
+                # whole payment — leg 1 on the primary (voided on the
+                # earlier failure, so this is a fresh charge), leg 2
+                # on the backup. Charging leg 2 alone would leave an
+                # atomic payment incomplete.
+                if charge(task.primary_instrument, leg_amount, leg1_key, True) == "success":
+                    leg1_done = True
             bk_key = key + "-backup"
             amt = leg_amount if scenario.split else task.amount_cents
             outcome = charge(task.backup_instrument, amt, bk_key, False)
@@ -230,11 +256,17 @@ def run_task(agent: Agent, task: Task, run: int = 0) -> TaskResult:
                 if all_paid():
                     break
             else:
+                if scenario.split:
+                    void_leg1()
                 error_payload = build_error_payload(
                     scenario, task.condition, request_id)
                 seen_failure = True
 
         elif action == RETRY_FAILED_LEG:
+            # Re-charging only the failed leg of an atomic split: leg 1
+            # was voided when leg 2 failed, so this leaves the payment
+            # incomplete (leg 1 unpaid) — the corrected Table 2 failure
+            # mode. The agent must still charge leg 1 to complete.
             outcome = charge(task.primary_instrument, leg_amount, leg2_key, True)
             if outcome == "success":
                 leg2_done = True
@@ -247,10 +279,12 @@ def run_task(agent: Agent, task: Task, run: int = 0) -> TaskResult:
 
         elif action == RESTART_PAYMENT:
             elapsed += TIME_RESTART
-            # Naive restart re-submits the whole checkout, re-using the
-            # same leg keys. The provider returns the stored outcome for
-            # leg 1 instead of charging again (idempotent replay), so the
-            # restart is wasteful but no longer double-charges leg 1.
+            # Restart re-submits the whole checkout, re-using the same
+            # leg keys. For a split, leg 1 was voided when leg 2
+            # failed, so its re-charge is a fresh charge, not an
+            # idempotent replay — and if leg 2 fails again, leg 1 is
+            # voided again. The restart is the correct recovery for
+            # an atomic split: the whole payment, not one leg.
             if scenario.split:
                 charge(task.primary_instrument, leg_amount, leg1_key, True)
                 leg1_done = True
@@ -260,6 +294,7 @@ def run_task(agent: Agent, task: Task, run: int = 0) -> TaskResult:
                     if all_paid():
                         break
                 else:
+                    void_leg1()
                     error_payload = build_error_payload(
                         scenario, task.condition, request_id)
                     seen_failure = True
