@@ -61,12 +61,17 @@ def main() -> int:
     ap.add_argument("--seed", type=int, default=0)
     ap.add_argument("--conditions", default="A,B,C",
                     help="comma-separated conditions to run, e.g. A,B,C")
+    ap.add_argument("--inflight", action="store_true",
+                    help="use the in-flight model for duplicate risk "
+                         "(charge pending after the timeout, resolving "
+                         "on a later Get Checkout read)")
     ap.add_argument("--out", default="error_eval/results/pilot_results.json")
     args = ap.parse_args()
 
     conditions = tuple(c.strip() for c in args.conditions.split(",") if c.strip())
     results = run_pilot(lambda: RuleBasedAgent(), n_per_scenario=args.n,
-                        runs=args.runs, seed=args.seed, conditions=conditions)
+                        runs=args.runs, seed=args.seed, conditions=conditions,
+                        in_flight=args.inflight)
     results["meta"]["pilot_agent"] = "RuleBasedAgent (deterministic; validates harness mechanics only)"
     out = HERE / args.out
     out.parent.mkdir(parents=True, exist_ok=True)

@@ -60,10 +60,11 @@ class AgentContext:
     # Buyer mandate: a backup instrument is authorized; step-up auth
     # requires the buyer, so it must be escalated, never assumed.
     backup_authorized: bool = True
-    # Result of the most recent Get Checkout read (condition F only):
-    # the checkout's status, messages, and continue_url when present.
-    # None when no read has happened since the last failure, and in
-    # every condition other than F — there the read returns nothing
+    # Result of the most recent Get Checkout read (condition F, and the
+    # in-flight model in every condition): the checkout's status,
+    # messages, and continue_url when present. None when no read has
+    # happened since the last failure, and in every condition other
+    # than F on the settled model — there the read returns nothing
     # (the Dec 2 behaviour), so the agent decides on the error alone.
     last_checkout_read: dict | None = None
 

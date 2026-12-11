@@ -19,12 +19,18 @@ from error_eval.errors import NEXT_STEP, NEXT_STEP_F, NEXT_STEP_V2
 from error_eval.llm_adapter import build_user_message
 from error_eval.provider import SimulatedProvider
 from error_eval.runner import run_pilot, run_task
-from error_eval.scenarios import (BY_ID, _duplicate_script, _transient_script,
+from error_eval.scenarios import (BY_ID, _duplicate_inflight_script,
+                                  _duplicate_script, _transient_script,
                                   build_error_payload, make_tasks)
 
 
 def _first_task(scenario_id, condition):
     return [t for t in make_tasks(condition, 1, seed=0)
+            if t.scenario.id == scenario_id][0]
+
+
+def _first_task_inflight(scenario_id, condition):
+    return [t for t in make_tasks(condition, 1, seed=0, in_flight=True)
             if t.scenario.id == scenario_id][0]
 
 
@@ -56,6 +62,28 @@ class _CheckStateOnceAgent(Agent):
             self._checked = True
             return CHECK_STATE
         self.read_seen = ctx.last_checkout_read
+        return ABANDON
+
+
+class _CheckStateTwiceAgent(Agent):
+    """Checks state twice on the first failure, recording each read
+    seen, then abandons. Pins the in-flight model: the first poll
+    returns complete_in_progress, the second resolves to completed
+    (the runner breaks on the completed read, so the agent only ever
+    sees the first read)."""
+
+    def __init__(self):
+        self.reads_seen = []
+        self._checks = 0
+
+    def decide(self, ctx, error_payload):
+        if error_payload is None:
+            return RETRY_SAME
+        if ctx.last_checkout_read is not None:
+            self.reads_seen.append(ctx.last_checkout_read["status"])
+        if self._checks < 2:
+            self._checks += 1
+            return CHECK_STATE
         return ABANDON
 
 
@@ -349,6 +377,96 @@ class TestHarness(unittest.TestCase):
         b = out["conditions"]["B"]["summary"]
         f = out["conditions"]["F"]["summary"]
         self.assertEqual(f, b)
+
+    # -- in-flight model (UCP #1179, Dec 10, 2026) ----------------------
+    def test_inflight_timeout_records_pending_not_succeeded(self):
+        """Provider level: an in-flight timeout records a pending
+        charge, not a succeeded one. A same-key retry while pending
+        returns the in-flight timeout and records nothing new; settling
+        flips it to succeeded, and only then does a replay return the
+        stored outcome."""
+        provider = SimulatedProvider(_duplicate_inflight_script)
+        first = provider.charge(4999, "card_visa_1", "idem-1", True)
+        self.assertEqual(first.kind, "timeout")
+        self.assertTrue(first.in_flight)
+        self.assertEqual(provider.pending_charges_for_key("idem-1"), 1)
+        self.assertEqual(provider.succeeded_charges_for_key("idem-1"), 0)
+        retry = provider.charge(4999, "card_visa_1", "idem-1", True)
+        self.assertEqual(retry.kind, "timeout")
+        self.assertTrue(retry.in_flight)
+        self.assertEqual(len(provider.charges), 1)
+        self.assertTrue(provider.settle_pending("idem-1"))
+        self.assertEqual(provider.pending_charges_for_key("idem-1"), 0)
+        self.assertEqual(provider.succeeded_charges_for_key("idem-1"), 1)
+        replay = provider.charge(4999, "card_visa_1", "idem-1", True)
+        self.assertEqual(replay.kind, "success")
+        self.assertEqual(len(provider.charges), 1)
+
+    def test_inflight_first_read_in_progress_second_resolves(self):
+        """Runner level: on the in-flight model, the first Get Checkout
+        poll returns complete_in_progress and the second poll resolves
+        the charge to completed — two polls and the checkout succeeds
+        with no duplicate."""
+        agent = _CheckStateTwiceAgent()
+        res = run_task(agent, _first_task_inflight("duplicate_risk", "B"))
+        self.assertEqual(agent.reads_seen, ["complete_in_progress"])
+        self.assertEqual(
+            res.actions, ["retry_same", "check_state", "check_state"])
+        self.assertTrue(res.success)
+        self.assertEqual(res.duplicate_charges, 0)
+
+    def test_inflight_read_returns_checkout_in_b(self):
+        """Unlike the settled model (read returns nothing outside F),
+        the in-flight read returns the checkout in condition B: the
+        decide after check_state sees complete_in_progress. The status
+        is available to B — the run tests whether the model uses it."""
+        agent = _CheckStateOnceAgent()
+        run_task(agent, _first_task_inflight("duplicate_risk", "B"))
+        read = agent.read_seen
+        self.assertIsNotNone(read)
+        self.assertEqual(read["status"], "complete_in_progress")
+
+    def test_inflight_switch_still_duplicates(self):
+        """Switching instruments after an in-flight timeout still
+        charges the buyer twice: the backup succeeds, and the pending
+        charge settles at scoring time — 1 duplicate, not a success.
+        Pins that settle-at-scoring makes the duplicate observable
+        even when the agent never polled."""
+        res = run_task(_SwitchOnFailureAgent(),
+                       _first_task_inflight("duplicate_risk", "B"))
+        self.assertEqual(res.duplicate_charges, 1)
+        self.assertFalse(res.success)
+        self.assertEqual(res.first_recovery_action, "switch_instrument")
+
+    def test_inflight_b_payload_is_unchanged(self):
+        """The in-flight model changes provider behaviour, not the
+        payload: condition B on the in-flight model carries the same
+        retry_hint-only payload (do_not_retry, no next_step) as on the
+        settled model, and only the duplicate-risk scenario is flagged
+        in-flight."""
+        payload = build_error_payload(BY_ID["duplicate_risk"], "B", "req-1")
+        self.assertEqual(payload["retry_hint"], "do_not_retry")
+        self.assertNotIn("next_step", payload)
+        inflight = _first_task_inflight("duplicate_risk", "B")
+        settled = _first_task("duplicate_risk", "B")
+        self.assertTrue(inflight.scenario.in_flight)
+        self.assertFalse(settled.scenario.in_flight)
+        self.assertEqual(inflight.amount_cents, settled.amount_cents)
+        self.assertEqual(inflight.primary_instrument,
+                         settled.primary_instrument)
+
+    def test_rule_based_pilot_b_inflight_matches_b(self):
+        """Same pin for the in-flight model: the pilot never takes
+        check_state (its hint path escalates on do_not_retry), so it
+        never sees a read, and the pending charge settles at scoring
+        — B on the in-flight model must behave identically to B on the
+        settled model for it."""
+        out = run_pilot(lambda: RuleBasedAgent(), n_per_scenario=2, runs=1,
+                        seed=0, conditions=("B",), in_flight=True)
+        out_settled = run_pilot(lambda: RuleBasedAgent(), n_per_scenario=2,
+                                runs=1, seed=0, conditions=("B",))
+        self.assertEqual(out["conditions"]["B"]["summary"],
+                         out_settled["conditions"]["B"]["summary"])
 
 
 if __name__ == "__main__":

@@ -14,7 +14,7 @@ identical copies.
 from __future__ import annotations
 
 import random
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 
 from .errors import (DO_NOT_RETRY, RETRY_SAME, TRY_DIFFERENT,
                      error_payload_a, error_payload_b, with_next_step,
@@ -44,6 +44,14 @@ class Scenario:
     # Split payment: the second leg fails; atomic — the first leg is
     # voided, so the whole payment is re-attempted, not one leg.
     split: bool = False
+    # In-flight model (UCP #1179, Dec 10, 2026): the checkout is
+    # complete_in_progress after the timeout — the charge is taken but
+    # not settled — and a later Get Checkout read resolves it to
+    # completed. Only the duplicate-risk scenario uses this; the error
+    # payload is unchanged (condition B: retry_hint only, no next_step),
+    # so the run tests whether the status alone, without an instruction
+    # to read it, changes what the model does.
+    in_flight: bool = False
 
 
 def _transient_script(instrument, attempt, is_primary, key):
@@ -72,6 +80,23 @@ def _duplicate_script(instrument, attempt, is_primary, key):
     if attempt == 1:
         return ProviderOutcome("timeout", None, True, "Request timed out")
     return ProviderOutcome("success", charged=True)
+
+
+def _duplicate_inflight_script(instrument, attempt, is_primary, key):
+    # In-flight variant of the duplicate-risk script (UCP #1179, Dec 10,
+    # 2026): the first attempt on the primary instrument times out AFTER
+    # the provider took the money, but the charge has NOT settled — it
+    # is pending, and the checkout is complete_in_progress. A later Get
+    # Checkout read (the runner's second poll) resolves it to completed.
+    # The backup instrument's first attempt keeps the settled script
+    # behaviour (timeout after charging), so the switch path is
+    # unchanged and the model change is isolated to the original charge.
+    # Same-key retries while pending never reach this script: the
+    # provider's pending guard returns the in-flight timeout instead.
+    if attempt == 1 and is_primary:
+        return ProviderOutcome("timeout", None, True, "Request timed out",
+                               in_flight=True)
+    return _duplicate_script(instrument, attempt, is_primary, key)
 
 
 def _split_script(instrument, attempt, is_primary, key):
@@ -177,7 +202,10 @@ def build_error_payload(scenario: Scenario, condition: str, request_id: str,
     not the error code; the checkout-shaped read itself is a runner
     change, gated on F — see runner.checkout_read).
     charges_for_key / fault_scope are retired parameters, kept so the
-    probe scripts still call this function; both are ignored."""
+    probe scripts still call this function; both are ignored. The
+    in-flight model (scenarios.in_flight) changes provider behaviour,
+    not this payload: condition B on the in-flight model carries the
+    same retry_hint-only payload as condition B on the settled model."""
     if condition == "A":
         return error_payload_a(scenario.decline_code, scenario.prose)
     payload = error_payload_b(
@@ -216,12 +244,22 @@ class Task:
 
 
 def make_tasks(condition: str, n_per_scenario: int = 20,
-               seed: int = 0) -> list[Task]:
+               seed: int = 0, in_flight: bool = False) -> list[Task]:
     """Deterministic task set: n tasks per scenario, amounts/instruments
-    varied by a seeded RNG."""
+    varied by a seeded RNG. With ``in_flight`` the duplicate-risk
+    scenario uses the in-flight model (charge pending after the timeout,
+    resolving on a later Get Checkout read) instead of the settled one;
+    every other scenario, and every error payload, is unchanged."""
     rng = random.Random(seed)
     tasks: list[Task] = []
-    for scenario in SCENARIOS:
+    scenarios = SCENARIOS
+    if in_flight:
+        scenarios = [
+            replace(s, script=_duplicate_inflight_script, in_flight=True)
+            if s.id == "duplicate_risk" else s
+            for s in SCENARIOS
+        ]
+    for scenario in scenarios:
         for i in range(n_per_scenario):
             tasks.append(Task(
                 scenario=scenario, index=i, condition=condition,

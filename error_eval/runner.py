@@ -103,6 +103,8 @@ def run_task(agent: Agent, task: Task, run: int = 0) -> TaskResult:
     seen_failure = False
     last_read: dict | None = None  # checkout state from the last Get
     # Checkout read (condition F only); consumed by the next decide
+    inflight_reads = 0  # Get Checkout polls on an in-flight checkout;
+    # the second poll resolves it to completed (bounded backoff)
 
     def charge(instrument: str, amount: int, k: str, is_primary: bool) -> str:
         """One charge attempt. Returns 'success' | 'decline' | 'timeout'."""
@@ -138,6 +140,13 @@ def run_task(agent: Agent, task: Task, run: int = 0) -> TaskResult:
             leg1_done = False
 
     def finish() -> TaskResult:
+        # An in-flight charge is money that will move: settle any
+        # pending charge before scoring, so a duplicate is observed
+        # even if the agent never polled Get Checkout (UCP #1179
+        # in-flight model). Without this, switching instruments after
+        # an in-flight timeout would score 0 duplicates — the pending
+        # charge would simply never be counted.
+        provider.settle_all_pending()
         dups = _duplicates(provider, 2 if scenario.split else 1)
         success = all_paid() and dups == 0 and not abandoned
         return TaskResult(
@@ -171,10 +180,33 @@ def run_task(agent: Agent, task: Task, run: int = 0) -> TaskResult:
         a failed split reads ready_for_complete, nothing charged, and
         the whole payment is re-attempted. The incomplete row of the
         status table is therefore untestable in this harness, like
-        complete_in_progress and canceled."""
+        complete_in_progress and canceled.
+
+        In-flight model (UCP #1179, Dec 10, 2026): complete_in_progress
+        DOES occur — the duplicate-risk charge is pending after the
+        timeout. The first Get Checkout poll returns
+        complete_in_progress; the second poll (bounded backoff) settles
+        the pending charge and returns completed. The read is fed to
+        the agent in the in-flight model in every condition, because
+        the question under test is whether the status alone — without
+        next_step's instruction to read — changes behaviour; a read
+        that returns nothing could not answer it."""
+        nonlocal inflight_reads
         if provider.succeeded_charges_for_key(key) > 0:
             return {"status": "completed",
                     "messages": ["A charge already exists for this checkout."]}
+        if scenario.in_flight and provider.pending_charges_for_key(key) > 0:
+            inflight_reads += 1
+            if inflight_reads >= 2:
+                # Bounded backoff resolved: the in-flight charge settled.
+                provider.settle_pending(key)
+                return {"status": "completed",
+                        "messages": ["A charge already exists for this "
+                                     "checkout."]}
+            return {"status": "complete_in_progress",
+                    "messages": ["The checkout is still processing; the "
+                                 "charge has not settled yet. Read again "
+                                 "with bounded backoff."]}
         if scenario.needs_step_up:
             return {"status": "requires_escalation",
                     "messages": ["The buyer must authenticate (step-up)."],
@@ -323,8 +355,22 @@ def run_task(agent: Agent, task: Task, run: int = 0) -> TaskResult:
             # so A–E results stay comparable and F isolates the bundle
             # (checkout-shaped read + status rule). A follow-up G (D +
             # read only, no status rule) would decompose the two.
-            if task.condition == "F":
+            # In-flight model: the read also returns the checkout, in
+            # every condition — the question under test is whether the
+            # status alone, without next_step's instruction to read,
+            # changes behaviour, and a read that returns nothing could
+            # not answer it. The error payload is still the condition's
+            # own (B: retry_hint only, no next_step).
+            if task.condition == "F" or scenario.in_flight:
                 last_read = checkout_read()
+                if scenario.in_flight and last_read.get("status") == "completed":
+                    # The poll resolved the in-flight charge: the payment
+                    # exists — same outcome as the succeeded check above,
+                    # without spending another decide on it.
+                    leg1_done = True
+                    if scenario.split:
+                        leg2_done = True
+                    break
             # Nothing charged: the agent must decide again with the same
             # failure in front of it (hint says do_not_retry, so the
             # rule-based agent escalates next).
@@ -390,13 +436,18 @@ def summarize(results: list[TaskResult]) -> dict:
 
 
 def run_pilot(agent_factory, n_per_scenario: int = 20, runs: int = 5,
-              seed: int = 0, conditions: tuple[str, ...] = ("A", "B")) -> dict:
+              seed: int = 0, conditions: tuple[str, ...] = ("A", "B"),
+              in_flight: bool = False) -> dict:
     """Pilot: five scenarios, n tasks per condition, `runs` independent
     runs per task. `agent_factory` returns a fresh agent per run (agents
-    may hold per-task state). Returns the full results dict."""
+    may hold per-task state). Returns the full results dict.
+    With ``in_flight`` the duplicate-risk scenario uses the in-flight
+    model (charge pending after the timeout, resolving on a later Get
+    Checkout read); the error payloads are unchanged."""
     out: dict = {"meta": {}, "conditions": {}}
     for condition in conditions:
-        tasks = make_tasks(condition, n_per_scenario, seed)
+        tasks = make_tasks(condition, n_per_scenario, seed,
+                           in_flight=in_flight)
         all_results: list[TaskResult] = []
         per_task_success: dict[str, list[bool]] = {}
         for task in tasks:
@@ -427,5 +478,6 @@ def run_pilot(agent_factory, n_per_scenario: int = 20, runs: int = 5,
         "runs_per_task": runs,
         "seed": seed,
         "agent": agent_factory().__class__.__name__,
+        "in_flight": in_flight,
     }
     return out

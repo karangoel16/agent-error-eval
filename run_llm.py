@@ -95,6 +95,11 @@ def main() -> int:
     ap.add_argument("--seed", type=int, default=0)
     ap.add_argument("--conditions", default="A,B,C",
                     help="comma-separated conditions to run, e.g. A,B,C")
+    ap.add_argument("--inflight", action="store_true",
+                    help="use the in-flight model for duplicate risk: the "
+                         "charge is pending after the timeout "
+                         "(complete_in_progress) and a later Get Checkout "
+                         "read resolves it to completed. Payloads unchanged.")
     ap.add_argument("--out", default=None)
     ap.add_argument("--max-tokens", type=int, default=64)
     args = ap.parse_args()
@@ -131,6 +136,7 @@ def main() -> int:
         "runs": args.runs,
         "seed": args.seed,
         "max_tokens": args.max_tokens,
+        "in_flight": args.inflight,
     }
 
     results: dict = {"meta": {}, "conditions": {}}
@@ -152,7 +158,8 @@ def main() -> int:
         before = _adapter_totals(adapters)
         cond_results = run_pilot(factory, n_per_scenario=args.n,
                                  runs=args.runs, seed=args.seed,
-                                 conditions=(condition,))
+                                 conditions=(condition,),
+                                 in_flight=args.inflight)
         after = _adapter_totals(adapters)
         cond_calls = after[0] - before[0]
         cond_errors = after[1] - before[1]
@@ -208,6 +215,20 @@ def main() -> int:
             "+ status-keyed post-read rule in next_step (act on the "
             "checkout's status, not the error code), UCP #1179 "
             "williammacarini"
+        )
+    if args.inflight:
+        results["meta"]["in_flight_model"] = (
+            "Duplicate-risk timeout leaves the charge pending "
+            "(complete_in_progress), not settled: a Get Checkout read "
+            "first returns complete_in_progress and a second poll "
+            "resolves it to completed (the charge exists). Same-key "
+            "resubmission while pending returns the in-flight timeout "
+            "and records no new charge; any pending charge settles at "
+            "scoring time, so a duplicate is observed even if the agent "
+            "never polled. The Get Checkout read returns the checkout "
+            "in every condition on this model (the status alone is what "
+            "is under test); the error payloads are unchanged "
+            "(condition B: retry_hint only, no next_step), UCP #1179"
         )
     results["meta"]["pass@5_semantics"] = (
         "tau-bench pass^5: fraction of tasks solved on ALL runs "

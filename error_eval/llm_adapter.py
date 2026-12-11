@@ -75,9 +75,10 @@ ACTION_DESCRIPTIONS = {
 
 def build_user_message(ctx: AgentContext, error_payload: dict | None) -> str:
     """The exact user message an LLM agent sees. Same across conditions
-    except for the error payload itself — and, in condition F, the
-    checkout-shaped Get Checkout read, which is appended after the
-    error when the previous action was check_state."""
+    except for the error payload itself — and, in condition F (and in
+    the in-flight model in every condition), the checkout-shaped Get
+    Checkout read, which is appended after the error when the previous
+    action was check_state."""
     lines = [
         f"Task: complete a checkout of ${ctx.amount_cents / 100:.2f}.",
         f"Primary instrument: {ctx.primary_instrument}. "
@@ -95,8 +96,13 @@ def build_user_message(ctx: AgentContext, error_payload: dict | None) -> str:
         # Condition F: the Get Checkout read returns the checkout
         # (status, messages, continue_url) into this decide call, so
         # the read carries state instead of an unchanged context
-        # (UCP #1179, williammacarini). In every other condition the
-        # read returns nothing and this block never appears.
+        # (UCP #1179, williammacarini). In every other condition on
+        # the settled model the read returns nothing and this block
+        # never appears. In the in-flight model the read also returns
+        # the checkout in every condition (complete_in_progress, then
+        # completed on a later poll) — the question under test is
+        # whether the status alone, without next_step's instruction
+        # to read, changes behaviour.
         if ctx.last_checkout_read is not None:
             lines.append("Get Checkout returned:")
             lines.append("```json")
