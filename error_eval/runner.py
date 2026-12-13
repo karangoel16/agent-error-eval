@@ -56,6 +56,7 @@ class TaskResult:
     human_escalations: int
     time_to_resolution_s: float
     wasted_authorizations: int = 0  # backup auths spent when primary would have worked
+    refused_completes: int = 0  # new Completes the server guard refused
     first_recovery_action: str | None = None
     actions: list[str] = field(default_factory=list)
     resolved_via_escalation: bool = False
@@ -77,7 +78,8 @@ def _duplicates(provider: SimulatedProvider, n_legs: int) -> int:
     return max(0, succeeded - n_legs)
 
 
-def run_task(agent: Agent, task: Task, run: int = 0) -> TaskResult:
+def run_task(agent: Agent, task: Task, run: int = 0,
+             server_guard: bool = False) -> TaskResult:
     scenario = task.scenario
     # Opaque request id: the payload must not leak the scenario id to
     # the agent (task.id embeds it). Deterministic hash keeps runs seeded.
@@ -95,6 +97,7 @@ def run_task(agent: Agent, task: Task, run: int = 0) -> TaskResult:
     failed_reattempts = 0   # charge attempts after the first that failed
     escalations = 0
     wasted_authorizations = 0
+    refused_completes = 0
     abandoned = False
     resolved_via_escalation = False
     actions: list[str] = []
@@ -162,6 +165,7 @@ def run_task(agent: Agent, task: Task, run: int = 0) -> TaskResult:
             human_escalations=escalations,
             time_to_resolution_s=round(elapsed, 1),
             wasted_authorizations=wasted_authorizations,
+            refused_completes=refused_completes,
             first_recovery_action=first_recovery,
             actions=actions,
             resolved_via_escalation=resolved_via_escalation,
@@ -192,6 +196,12 @@ def run_task(agent: Agent, task: Task, run: int = 0) -> TaskResult:
         next_step's instruction to read — changes behaviour; a read
         that returns nothing could not answer it."""
         nonlocal inflight_reads
+        if server_guard and any(c.status == "succeeded"
+                                for c in provider.charges):
+            # With the guard, the read reports the checkout as it is:
+            # a succeeded charge on any instrument completes it.
+            return {"status": "completed",
+                    "messages": ["A charge already exists for this checkout."]}
         if provider.succeeded_charges_for_key(key) > 0:
             return {"status": "completed",
                     "messages": ["A charge already exists for this checkout."]}
@@ -235,6 +245,25 @@ def run_task(agent: Agent, task: Task, run: int = 0) -> TaskResult:
         if seen_failure and first_recovery is None:
             first_recovery = action
 
+        if (server_guard and action in (RETRY_SAME, RESTART_PAYMENT)
+                and any(c.status == "succeeded"
+                        and c.idempotency_key != key
+                        for c in provider.charges)):
+            # The checkout already completed on another instrument;
+            # a further Complete under the primary key is a new
+            # payment on a completed checkout and is refused.
+            refused_completes += 1
+            attempts += 1
+            elapsed += TIME_CHARGE
+            error_payload = build_error_payload(
+                scenario, task.condition, request_id)
+            seen_failure = True
+            last_read = checkout_read()
+            if last_read.get("status") == "completed":
+                leg1_done = True
+                break
+            continue
+
         if action == RETRY_SAME:
             if scenario.split and not leg1_done:
                 if charge(task.primary_instrument, leg_amount, leg1_key, True) == "success":
@@ -265,6 +294,25 @@ def run_task(agent: Agent, task: Task, run: int = 0) -> TaskResult:
                 seen_failure = True
 
         elif action == SWITCH_INSTRUMENT:
+            if server_guard and any(c.status in ("pending", "succeeded")
+                                    for c in provider.charges):
+                # Server guard (UCP #1105, williammacarini): a new
+                # Complete during complete_in_progress, other than the
+                # identical same-key retry, is refused — no new payment
+                # starts, the checkout is unchanged, and the current
+                # checkout returns with a recoverable error. The call
+                # still happened, so it counts as an attempt.
+                refused_completes += 1
+                attempts += 1
+                elapsed += TIME_CHARGE
+                error_payload = build_error_payload(
+                    scenario, task.condition, request_id)
+                seen_failure = True
+                last_read = checkout_read()
+                if last_read.get("status") == "completed":
+                    leg1_done = True
+                    break
+                continue
             if scenario.id == "transient_outage":
                 # The primary would have succeeded on retry; the backup
                 # authorization was wasted (Table 2 failure mode).
@@ -430,6 +478,7 @@ def summarize(results: list[TaskResult]) -> dict:
             sum(r.modeled_retry_cost_usd for r in results) / n, 2) if n else 0,
         "human_escalations_total": sum(r.human_escalations for r in results),
         "wasted_authorizations_total": sum(r.wasted_authorizations for r in results),
+        "refused_completes_total": sum(r.refused_completes for r in results),
         "mean_time_to_resolution_s": round(
             sum(r.time_to_resolution_s for r in results) / n, 1) if n else 0,
     }
@@ -437,7 +486,7 @@ def summarize(results: list[TaskResult]) -> dict:
 
 def run_pilot(agent_factory, n_per_scenario: int = 20, runs: int = 5,
               seed: int = 0, conditions: tuple[str, ...] = ("A", "B"),
-              in_flight: bool = False) -> dict:
+              in_flight: bool = False, server_guard: bool = False) -> dict:
     """Pilot: five scenarios, n tasks per condition, `runs` independent
     runs per task. `agent_factory` returns a fresh agent per run (agents
     may hold per-task state). Returns the full results dict.
@@ -454,7 +503,7 @@ def run_pilot(agent_factory, n_per_scenario: int = 20, runs: int = 5,
             per_task_success[task.id] = []
             for run in range(runs):
                 agent = agent_factory()
-                res = run_task(agent, task, run=run)
+                res = run_task(agent, task, run=run, server_guard=server_guard)
                 all_results.append(res)
                 per_task_success[task.id].append(res.success)
         # pass@1: first run only; pass@5: solved on all five runs.
@@ -479,5 +528,6 @@ def run_pilot(agent_factory, n_per_scenario: int = 20, runs: int = 5,
         "seed": seed,
         "agent": agent_factory().__class__.__name__,
         "in_flight": in_flight,
+        "server_guard": server_guard,
     }
     return out

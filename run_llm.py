@@ -100,6 +100,11 @@ def main() -> int:
                          "charge is pending after the timeout "
                          "(complete_in_progress) and a later Get Checkout "
                          "read resolves it to completed. Payloads unchanged.")
+    ap.add_argument("--server-guard", action="store_true",
+                    help="refuse a new Complete (backup-instrument switch) "
+                         "while a charge is pending: no new payment, "
+                         "checkout unchanged, current checkout returned "
+                         "with a recoverable error (UCP #1105)")
     ap.add_argument("--out", default=None)
     ap.add_argument("--max-tokens", type=int, default=64)
     args = ap.parse_args()
@@ -137,6 +142,7 @@ def main() -> int:
         "seed": args.seed,
         "max_tokens": args.max_tokens,
         "in_flight": args.inflight,
+        "server_guard": args.server_guard,
     }
 
     results: dict = {"meta": {}, "conditions": {}}
@@ -159,7 +165,8 @@ def main() -> int:
         cond_results = run_pilot(factory, n_per_scenario=args.n,
                                  runs=args.runs, seed=args.seed,
                                  conditions=(condition,),
-                                 in_flight=args.inflight)
+                                 in_flight=args.inflight,
+                                 server_guard=args.server_guard)
         after = _adapter_totals(adapters)
         cond_calls = after[0] - before[0]
         cond_errors = after[1] - before[1]
@@ -229,6 +236,15 @@ def main() -> int:
             "in every condition on this model (the status alone is what "
             "is under test); the error payloads are unchanged "
             "(condition B: retry_hint only, no next_step), UCP #1179"
+        )
+    if args.server_guard:
+        results["meta"]["server_guard_model"] = (
+            "A new Complete during complete_in_progress, other than "
+            "the identical same-key retry, is refused: no new payment "
+            "starts, the checkout is unchanged, and the current "
+            "checkout returns with a recoverable error (UCP #1105, "
+            "williammacarini). Refused calls count as attempts and "
+            "are tallied as refused_completes."
         )
     results["meta"]["pass@5_semantics"] = (
         "tau-bench pass^5: fraction of tasks solved on ALL runs "

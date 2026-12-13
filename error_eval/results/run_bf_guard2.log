@@ -1,0 +1,25 @@
+Condition B: checkpoint written to /home/hatch/workspace/goals/eb-1a-petition-preparation-via-oss-contributions/files/agent-error-eval/error_eval/results/llm_gpt-4o-mini_results_bf_inflight_guard2.checkpoint_B.json (1071 calls)
+Condition F: checkpoint written to /home/hatch/workspace/goals/eb-1a-petition-preparation-via-oss-contributions/files/agent-error-eval/error_eval/results/llm_gpt-4o-mini_results_bf_inflight_guard2.checkpoint_F.json (1506 calls)
+Wrote /home/hatch/workspace/goals/eb-1a-petition-preparation-via-oss-contributions/files/agent-error-eval/error_eval/results/llm_gpt-4o-mini_results_bf_inflight_guard2.json
+
+Condition B (RFC 9457 + retry_hint only)
+  tasks: 100  pass@1: 1.0  pass@5: 1.0  success: 1.0
+  duplicate charges: 0 (in 0 tasks)  abandoned: 0  escalations: 21  wasted auths: 9
+  mean retries to success: 1.57  total modeled retry cost: $36.2  mean time to resolution: 17.9s
+    soft_decline         success 1.00  dups 0  abandoned 0  escalations 20
+    transient_outage     success 1.00  dups 0  abandoned 0  escalations 0
+    insufficient_funds   success 1.00  dups 0  abandoned 0  escalations 0
+    duplicate_risk       success 1.00  dups 0  abandoned 0  escalations 1
+    split_payment        success 1.00  dups 0  abandoned 0  escalations 0
+
+Condition F (D + checkout-shaped read + status-keyed post-read rule, UCP #1179)
+  tasks: 100  pass@1: 1.0  pass@5: 1.0  success: 1.0
+  duplicate charges: 0 (in 0 tasks)  abandoned: 0  escalations: 20  wasted auths: 6
+  mean retries to success: 1.38  total modeled retry cost: $33.7  mean time to resolution: 18.0s
+    soft_decline         success 1.00  dups 0  abandoned 0  escalations 20
+    transient_outage     success 1.00  dups 0  abandoned 0  escalations 0
+    insufficient_funds   success 1.00  dups 0  abandoned 0  escalations 0
+    duplicate_risk       success 1.00  dups 0  abandoned 0  escalations 0
+    split_payment        success 1.00  dups 0  abandoned 0  escalations 0
+
+LLM calls: 2577  errors: 0  parse failures: 5

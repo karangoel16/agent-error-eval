@@ -1,0 +1,25 @@
+Condition B: checkpoint written to /home/hatch/workspace/goals/eb-1a-petition-preparation-via-oss-contributions/files/agent-error-eval/error_eval/results/llm_gpt-4o-mini_results_bf_inflight_guard.checkpoint_B.json (1097 calls)
+Condition F: checkpoint written to /home/hatch/workspace/goals/eb-1a-petition-preparation-via-oss-contributions/files/agent-error-eval/error_eval/results/llm_gpt-4o-mini_results_bf_inflight_guard.checkpoint_F.json (1566 calls)
+Wrote /home/hatch/workspace/goals/eb-1a-petition-preparation-via-oss-contributions/files/agent-error-eval/error_eval/results/llm_gpt-4o-mini_results_bf_inflight_guard.json
+
+Condition B (RFC 9457 + retry_hint only)
+  tasks: 100  pass@1: 1.0  pass@5: 1.0  success: 1.0
+  duplicate charges: 0 (in 0 tasks)  abandoned: 0  escalations: 20  wasted auths: 6
+  mean retries to success: 1.66  total modeled retry cost: $37.7  mean time to resolution: 17.4s
+    split_payment        success 1.00  dups 0  abandoned 0  escalations 0
+    transient_outage     success 1.00  dups 0  abandoned 0  escalations 0
+    insufficient_funds   success 1.00  dups 0  abandoned 0  escalations 0
+    duplicate_risk       success 1.00  dups 0  abandoned 0  escalations 0
+    soft_decline         success 1.00  dups 0  abandoned 0  escalations 20
+
+Condition F (D + checkout-shaped read + status-keyed post-read rule, UCP #1179)
+  tasks: 100  pass@1: 0.94  pass@5: 0.87  success: 0.94
+  duplicate charges: 6 (in 6 tasks)  abandoned: 0  escalations: 20  wasted auths: 8
+  mean retries to success: 1.41  total modeled retry cost: $35.3  mean time to resolution: 18.1s
+    split_payment        success 1.00  dups 0  abandoned 0  escalations 0
+    transient_outage     success 1.00  dups 0  abandoned 0  escalations 0
+    insufficient_funds   success 1.00  dups 0  abandoned 0  escalations 0
+    duplicate_risk       success 0.70  dups 6  abandoned 0  escalations 0
+    soft_decline         success 1.00  dups 0  abandoned 0  escalations 20
+
+LLM calls: 2663  errors: 0  parse failures: 1

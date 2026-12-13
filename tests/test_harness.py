@@ -113,6 +113,18 @@ class TestHarness(unittest.TestCase):
         self.assertFalse(res.success)
         self.assertEqual(res.first_recovery_action, "switch_instrument")
 
+    def test_server_guard_refuses_backup_switch_while_pending(self):
+        """Server guard (UCP #1105): a new Complete on the backup
+        instrument during complete_in_progress is refused, so the
+        switch path records no second charge and no duplicate; the
+        refused calls are counted."""
+        res = run_task(_SwitchOnFailureAgent(),
+                       _first_task_inflight("duplicate_risk", "B"),
+                       server_guard=True)
+        self.assertEqual(res.duplicate_charges, 0)
+        self.assertGreaterEqual(res.refused_completes, 1)
+        self.assertTrue(res.success)
+
     def test_same_key_replay_returns_stored_outcome(self):
         """Same-key replay after a timeout: the provider returns the
         stored outcome, records no new charge, counts no duplicate.
